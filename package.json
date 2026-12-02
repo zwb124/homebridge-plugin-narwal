@@ -1,0 +1,13 @@
+{
+  "name": "homebridge-plugin-narwal",
+  "version": "0.1.0",
+  "description": "Matter-first Homebridge platform for Narwal robot vacuums",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "engines": { "node": ">=22.0.0", "homebridge": ">=2.5.0" },
+  "keywords": ["homebridge-plugin", "homebridge", "narwal", "vacuum", "matter"],
+  "license": "MIT",
+  "scripts": { "build": "tsc -p tsconfig.json", "watch": "tsc -w -p tsconfig.json", "clean": "rimraf dist" },
+  "dependencies": { "mqtt": "^5.14.0" },
+  "devDependencies": { "@types/node": "^22.0.0", "homebridge": "^2.5.0", "rimraf": "^6.0.0", "typescript": "^5.8.0" }
+}
