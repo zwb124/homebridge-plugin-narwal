@@ -93,7 +93,8 @@ export class ChinaCloudTransport implements NarwalTransport {
     });
 
     const prefix = `/${device.productId}/${device.id}/`;
-    const subscriptions = READ_ONLY_TOPICS.map((topic) => ({ topic: prefix + topic, qos: 0 as const }));
+    const subscriptions: Record<string, { qos: 0 }> = {};
+    for (const topic of READ_ONLY_TOPICS) subscriptions[prefix + topic] = { qos: 0 };
     try {
       await new Promise<void>((resolve, reject) => {
         client.subscribe(subscriptions, (error, granted) => {
