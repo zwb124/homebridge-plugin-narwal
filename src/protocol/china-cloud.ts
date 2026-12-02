@@ -24,6 +24,10 @@ export class ChinaCloudTransport implements NarwalTransport {
     return this.cloud.devices();
   }
 
+  async discoverBroker(): Promise<void> {
+    await this.cloud.discoverBroker();
+  }
+
   async connect(_device: NarwalDevice): Promise<void> {
     throw new NarwalCloudError('MQTT transport is not enabled until broker discovery and J4 status messages are verified.');
   }
