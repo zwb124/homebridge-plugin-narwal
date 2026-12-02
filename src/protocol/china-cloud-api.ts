@@ -47,6 +47,7 @@ function unwrapResponse(body: unknown): unknown {
 
 export class NarwalCloudApi {
   private account?: CloudAccount;
+  private brokerEndpoint?: string;
   private readonly baseUrl: string;
 
   constructor(private readonly config: NarwalConfig) {
@@ -130,6 +131,7 @@ export class NarwalCloudApi {
 
   async discoverBroker(): Promise<string> {
     if (!this.account) await this.login();
+    if (this.brokerEndpoint) return this.brokerEndpoint;
     const endpoint = await this.request(
       'GET',
       '/iot-broker-discover/app/v1/broker/discover?country=CN',
@@ -138,7 +140,15 @@ export class NarwalCloudApi {
       throw new NarwalCloudError('MQTT broker discovery response format is not recognized.');
     }
     // Keep the endpoint in memory only; never include cloud connection details in logs.
-    return endpoint.trim();
+    this.brokerEndpoint = endpoint.trim();
+    return this.brokerEndpoint;
+  }
+
+  async mqttCredentials(): Promise<{ endpoint: string; username: string; password: string }> {
+    if (!this.account) await this.login();
+    const endpoint = await this.discoverBroker();
+    if (!this.account) throw new NarwalCloudError('Narwal cloud session is unavailable.');
+    return { endpoint, username: this.account.uuid, password: this.account.token };
   }
 
   async devices(): Promise<NarwalDevice[]> {
@@ -168,5 +178,6 @@ export class NarwalCloudApi {
 
   clearSession(): void {
     this.account = undefined;
+    this.brokerEndpoint = undefined;
   }
 }
