@@ -97,11 +97,8 @@ export class ChinaCloudTransport implements NarwalTransport {
     for (const topic of READ_ONLY_TOPICS) subscriptions[prefix + topic] = { qos: 0 };
     try {
       await new Promise<void>((resolve, reject) => {
-        client.subscribe(subscriptions, (error, granted) => {
+        client.subscribe(subscriptions, (error) => {
           if (error) return reject(error);
-          if (!granted || granted.length !== subscriptions.length || granted.some((item) => item.qos === 128)) {
-            return reject(new Error('MQTT subscription was rejected.'));
-          }
           resolve();
         });
       });
