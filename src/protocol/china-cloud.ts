@@ -1,18 +1,36 @@
+import { connectAsync, type MqttClient } from 'mqtt';
 import type { NarwalConfig } from '../settings';
 import type { NarwalDevice, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
-import { NarwalCloudApi } from './china-cloud-api';
-import { NarwalCloudError } from './china-cloud-api';
+import { NarwalCloudApi, NarwalCloudError } from './china-cloud-api';
+
+const READ_ONLY_TOPICS = [
+  'status/robot_base_status',
+  'status/working_status',
+  'report/clean_report',
+  'report/explorer_report',
+  'report/maintain_floor_report',
+  'status/point_navi_plan_traj',
+  'status/time_line_status',
+  'status/streaming_info',
+  'status/streaming_active_event',
+  'status/download_status',
+  'upgrade/upgrade_status',
+  'general/topic',
+];
 
 /**
- * First implementation stage: password login and cloud device discovery.
- * MQTT and command methods remain deliberately disabled until the current
- * app-version protocol has been validated against a real J4.
+ * Mainland-China cloud transport.
+ * MQTT is currently read-only: command publishing and payload decoding are
+ * intentionally disabled until the J4 payloads are verified on-device.
  */
 export class ChinaCloudTransport implements NarwalTransport {
   private readonly cloud: NarwalCloudApi;
+  private client?: MqttClient;
+  private connectedDevice?: NarwalDevice;
+  private receivedMessages = 0;
 
-  constructor(config: NarwalConfig) {
+  constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
   }
 
@@ -28,12 +46,72 @@ export class ChinaCloudTransport implements NarwalTransport {
     await this.cloud.discoverBroker();
   }
 
-  async connect(_device: NarwalDevice): Promise<void> {
-    throw new NarwalCloudError('MQTT transport is not enabled until broker discovery and J4 status messages are verified.');
+  async connect(device: NarwalDevice): Promise<void> {
+    if (this.client) await this.disconnect();
+
+    const credentials = await this.cloud.mqttCredentials();
+    let endpoint: URL;
+    try {
+      endpoint = new URL(credentials.endpoint.includes('://') ? credentials.endpoint : `mqtts://${credentials.endpoint}`);
+    } catch {
+      throw new NarwalCloudError('Narwal returned an invalid MQTT broker endpoint.');
+    }
+    if (endpoint.protocol !== 'mqtts:' || !endpoint.hostname || endpoint.username || endpoint.password) {
+      throw new NarwalCloudError('Narwal MQTT broker must provide a valid TLS endpoint.');
+    }
+    if (!endpoint.port) endpoint.port = '8883';
+
+    const client = await connectAsync(endpoint.toString(), {
+      protocolVersion: 5,
+      clean: true,
+      keepalive: 15,
+      connectTimeout: 20_000,
+      reconnectPeriod: 0,
+      username: credentials.username,
+      password: credentials.password,
+      properties: {
+        receiveMaximum: 128,
+        maximumPacketSize: 1_048_576,
+        userProperties: { startTimestamp: String(Date.now()) },
+      },
+    });
+
+    this.client = client;
+    this.connectedDevice = device;
+    this.receivedMessages = 0;
+    client.on('error', () => {
+      this.log?.warn('Narwal MQTT reported a connection error; sensitive broker details were suppressed.');
+    });
+    client.on('message', (topic: string, _payload: Buffer) => {
+      // Do not log raw payloads: they may contain household map and device data.
+      this.receivedMessages += 1;
+      if (this.receivedMessages === 1) {
+        const prefix = `/${device.productId}/${device.id}/`;
+        const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
+        this.log?.info(`Narwal J4 MQTT first state message received (${shortTopic}). Payload decoding is not enabled yet.`);
+      }
+    });
+
+    const prefix = `/${device.productId}/${device.id}/`;
+    const subscriptions = READ_ONLY_TOPICS.map((topic) => ({ topic: prefix + topic, qos: 0 as const }));
+    try {
+      await new Promise<void>((resolve, reject) => {
+        client.subscribe(subscriptions, (error, granted) => {
+          if (error) return reject(error);
+          if (!granted || granted.length !== subscriptions.length || granted.some((item) => item.qos === 128)) {
+            return reject(new Error('MQTT subscription was rejected.'));
+          }
+          resolve();
+        });
+      });
+    } catch {
+      await this.disconnect();
+      throw new NarwalCloudError('Narwal MQTT connected, but one or more read-only state subscriptions were rejected.');
+    }
   }
 
   async getState(_device: NarwalDevice): Promise<VacuumState> {
-    throw new NarwalCloudError('J4 status decoding is not implemented yet.');
+    throw new NarwalCloudError('J4 MQTT messages are received, but Protobuf state decoding is not implemented yet.');
   }
 
   async start(_device: NarwalDevice): Promise<void> {
@@ -53,6 +131,12 @@ export class ChinaCloudTransport implements NarwalTransport {
   }
 
   async disconnect(): Promise<void> {
+    const client = this.client;
+    this.client = undefined;
+    this.connectedDevice = undefined;
+    if (client) {
+      await new Promise<void>((resolve) => client.end(true, {}, () => resolve()));
+    }
     this.cloud.clearSession();
   }
 }
