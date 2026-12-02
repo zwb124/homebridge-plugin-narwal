@@ -1,0 +1,18 @@
+{
+  "pluginAlias": "NarwalPlatform",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Narwal Matter robot vacuum platform",
+  "footerDisplay": "Credentials may be stored in Homebridge config.json. Protect the file and backups.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": { "title": "Platform name", "type": "string", "default": "Narwal" },
+      "region": { "title": "Account region", "type": "string", "enum": ["cn"], "default": "cn" },
+      "phone": { "title": "Mobile number", "type": "string", "required": true },
+      "password": { "title": "Password", "type": "string", "format": "password", "required": true },
+      "refreshIntervalSeconds": { "title": "Status refresh interval", "type": "integer", "minimum": 15, "maximum": 600, "default": 60 }
+    },
+    "required": ["phone", "password"]
+  }
+}
