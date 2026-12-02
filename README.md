@@ -13,16 +13,15 @@ Homebridge 的 Matter 实现目前属于社区实现，尚未取得 CSA Matter �
 当前项目已建立 Matter RVC 接入骨架，并已通过 GitHub Actions 的 TypeScript 构建检查。
 
 ### 已实现（实验阶段）
-- 中国大陆云端手机号 + 密码登录请求
-- 账号设备列表请求及基础设备信息解析
-- 可配置 App 版本、iOS/Android 客户端标识和大陆 API 地址
-- 凭据、Token、UUID、设备 ID 不写入日志
-- 登录和设备发现完成前不注册 Matter RVC
+- 中国大陆云端手机号 + 密码登录、设备列表发现
+- MQTT Broker 发现
+- MQTT 5 + TLS 连接（8883 默认端口）
+- 使用设备实时返回的 productId/deviceId 订阅只读状态主题
+- MQTT 连接和订阅过程不记录凭据、Token、UUID、设备 ID 或原始 payload
+- 首条状态消息仅记录脱敏主题名，不输出原始数据
 
 ### 尚未实现 / 尚未验证
-- Narwal App 2.11.80 的登录请求头和参数兼容性
-- MQTT Broker 发现、MQTT 5/TLS 连接及消息订阅
-- J4 电量、在线、充电和清扫状态解析
+- J4 MQTT Protobuf 消息解码及电量、在线、充电和清扫状态解析
 - 启动、暂停、继续、回充命令及其响应
 - Matter RVC 真机配对与状态同步
 
@@ -46,7 +45,7 @@ Homebridge 的 Matter 实现目前属于社区实现，尚未取得 CSA Matter �
 - 不要把账号密码、Token、UUID、手机号、设备 ID、序列号或原始 MQTT payload 写入日志。
 - Homebridge config.json 可能明文保存账号密码，请保护配置文件和备份。
 - 不绕过验证码、人机验证、速率限制或其他账号安全机制。
-- 未经真实设备验证，不发送控制命令。
+- 控制命令仍保持禁用状态，直到 J4 的消息格式和响应流程完成真机验证。
 
 ## 开发
 
