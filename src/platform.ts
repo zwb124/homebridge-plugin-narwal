@@ -40,10 +40,15 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
         return;
       }
 
+      // Broker discovery is a read-only cloud request. Do not open MQTT or
+      // register Matter until its connection parameters and J4 topics are verified.
+      await this.transport.discoverBroker();
+      this.log.info('Narwal MQTT broker discovery succeeded. MQTT connection and read-only J4 state subscription are the next validation step.');
+
       // Do not register a Matter RVC until the MQTT state channel is verified.
       // This prevents a non-functional robot accessory from appearing in Apple Home.
       this.log.info(`Narwal cloud login succeeded. Found ${devices.length} device(s): ${devices.map(device => device.name).join(', ')}.`);
-      this.log.info('Matter RVC registration is deferred until J4 MQTT state and command handling are validated.');
+      this.log.info('Matter RVC registration remains deferred until J4 MQTT state and command handling are validated.');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown initialization error';
       this.log.error(`Narwal cloud initialization failed: ${message}`);
