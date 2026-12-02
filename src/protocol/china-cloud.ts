@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { connectAsync, type MqttClient } from 'mqtt';
 import type { NarwalConfig } from '../settings';
 import type { NarwalDevice, VacuumState } from '../models';
@@ -63,6 +64,9 @@ export class ChinaCloudTransport implements NarwalTransport {
 
     const client = await connectAsync(endpoint.toString(), {
       protocolVersion: 5,
+      // Narwal's app-style MQTT client ID is part of the broker's expected
+      // client identity format; use a fresh suffix for every connection.
+      clientId: `app_${credentials.username}_${randomUUID()}`,
       clean: true,
       keepalive: 15,
       connectTimeout: 20_000,
