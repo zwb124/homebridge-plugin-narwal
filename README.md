@@ -10,28 +10,34 @@ Homebridge 的 Matter 实现目前属于社区实现，尚未取得 CSA Matter �
 
 ## 开发状态
 
-当前项目已建立 Matter RVC 接入骨架，并已通过 GitHub Actions 的 TypeScript 构建检查；**尚未实现或验证云鲸真实账号登录、设备发现、MQTT 通信和设备控制，因此目前还不能安装后实际控制机器人。**
+当前项目已建立 Matter RVC 接入骨架，并已通过 GitHub Actions 的 TypeScript 构建检查。
 
-第一阶段目标：
-1. 中国大陆云鲸账号手机号 + 密码登录
-2. 自动发现账号下设备
-3. 优先验证中国大陆版 J4
-4. 验证云端 MQTT 5/TLS
-5. 读取电量、运行状态和充电状态
-6. 接入 Matter RVC 的启动、暂停、继续、回充
+### 已实现（实验阶段）
+- 中国大陆云端手机号 + 密码登录请求
+- 账号设备列表请求及基础设备信息解析
+- 可配置 App 版本、iOS/Android 客户端标识和大陆 API 地址
+- 凭据、Token、UUID、设备 ID 不写入日志
+- 登录和设备发现完成前不注册 Matter RVC
 
-后续按型号能力扩展其他云鲸设备和本地通信协议。未经真机验证的设备不会显示为已支持。
+### 尚未实现 / 尚未验证
+- Narwal App 2.11.80 的登录请求头和参数兼容性
+- MQTT Broker 发现、MQTT 5/TLS 连接及消息订阅
+- J4 电量、在线、充电和清扫状态解析
+- 启动、暂停、继续、回充命令及其响应
+- Matter RVC 真机配对与状态同步
 
-### J4 协议研究进度
+**因此当前版本仍不能安装后控制机器人，也不会把未验证设备暴露到 Apple Home。** 需要先在用户自己的 Homebridge 环境中验证账号登录与设备发现。若云鲸要求验证码或其他验证，插件不会绕过验证机制。
 
-社区参考实现记录了 J4 的大陆云端产品标识及 REST + MQTT 5/TLS 通信方式，但其 HTTP 请求头和登录参数基于旧版云鲸 App 2.6.90。当前测试设备使用 App 2.11.80，因此登录参数、版本标识、Broker 发现和 MQTT 消息行为仍需验证，不能把参考实现视为当前 App 版本的兼容保证。
+### J4 协议研究
+
+参考：[chliny/ha-narwal](https://github.com/chliny/ha-narwal)。其 Mainland China REST + MQTT 5/TLS 实现基于旧版 App 2.6.90。你的 App 版本为 2.11.80，因此我们不复制旧版版本代码，也不假设旧版请求头完全兼容。
 
 详见 [协议研究记录](docs/protocol-research.md)。
 
 ## 系统要求
 
 - Homebridge 2.5.0 或更新版本
-- Node.js 22 或更新版本（以 Homebridge 2.x 当前运行要求为准）
+- Node.js 22 或更新版本
 - Homebridge 中启用 Matter
 - Apple Home 端使用支持 Matter RVC 的系统版本（iOS/iPadOS/tvOS 18.4+）
 
@@ -40,7 +46,7 @@ Homebridge 的 Matter 实现目前属于社区实现，尚未取得 CSA Matter �
 - 不要把账号密码、Token、UUID、手机号、设备 ID、序列号或原始 MQTT payload 写入日志。
 - Homebridge config.json 可能明文保存账号密码，请保护配置文件和备份。
 - 不绕过验证码、人机验证、速率限制或其他账号安全机制。
-- 云端协议必须在真实设备上验证后才启用控制命令。
+- 未经真实设备验证，不发送控制命令。
 
 ## 开发
 
@@ -49,7 +55,7 @@ npm install
 npm run build
 ```
 
-本项目使用独立通信适配器和型号能力注册表，避免将 J4 的协议和功能写死在通用核心中。
+本项目使用独立通信适配器和型号能力注册表，避免将单一型号的协议和功能写死在通用核心中。
 
 ## License
 
