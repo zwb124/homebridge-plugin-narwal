@@ -1,15 +1,14 @@
 import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, PlatformConfig } from 'homebridge';
-import { PLATFORM_NAME, PLUGIN_NAME, type NarwalConfig } from './settings';
+import { PLATFORM_NAME, type NarwalConfig } from './settings';
 import type { NarwalDevice } from './models';
 import { ChinaCloudTransport } from './protocol/china-cloud';
-import { createMatterVacuum } from './matter-vacuum';
 
 export class NarwalPlatform implements DynamicPlatformPlugin {
   private readonly transport: ChinaCloudTransport;
   private readonly matterAccessories = new Map<string, MatterAccessory>();
 
   constructor(private readonly log: Logging, private readonly config: PlatformConfig & NarwalConfig, private readonly api: API) {
-    this.transport = new ChinaCloudTransport(config.phone, config.password);
+    this.transport = new ChinaCloudTransport(config);
 
     if (!api.isMatterAvailable?.()) {
       this.log.error('This plugin requires Homebridge 2.5.0+ with Matter support.');
@@ -20,7 +19,7 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
       return;
     }
 
-    api.on('didFinishLaunching', () => { void this.discoverAndRegister(); });
+    api.on('didFinishLaunching', () => { void this.discoverAccountDevices(); });
     api.on('shutdown', () => { void this.transport.disconnect(); });
   }
 
@@ -32,21 +31,22 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
     this.matterAccessories.set(accessory.UUID, accessory);
   }
 
-  private async discoverAndRegister(): Promise<void> {
+  private async discoverAccountDevices(): Promise<void> {
     try {
       await this.transport.login();
       const devices: NarwalDevice[] = await this.transport.discoverDevices();
-      if (!this.api.matter) throw new Error('Matter API is unavailable.');
-      const accessories = devices.map(device => createMatterVacuum(this.api, device, this.transport));
-      if (accessories.length) {
-        await this.api.matter.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, accessories);
-        this.log.info(`Registered ${accessories.length} Narwal Matter robotic vacuum(s).`);
-      } else {
-        this.log.warn('No Narwal devices were found on this account.');
+      if (devices.length === 0) {
+        this.log.warn('Narwal cloud login succeeded, but no devices were returned for this account.');
+        return;
       }
+
+      // Do not register a Matter RVC until the MQTT state channel is verified.
+      // This prevents a non-functional robot accessory from appearing in Apple Home.
+      this.log.info(`Narwal cloud login succeeded. Found ${devices.length} device(s): ${devices.map(device => device.name).join(', ')}.`);
+      this.log.info('Matter RVC registration is deferred until J4 MQTT state and command handling are validated.');
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown initialization error';
-      this.log.error(`Narwal initialization failed: ${message}`);
+      this.log.error(`Narwal cloud initialization failed: ${message}`);
     }
   }
 }
