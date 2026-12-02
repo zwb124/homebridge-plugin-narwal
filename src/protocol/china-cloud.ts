@@ -1,16 +1,54 @@
+import type { NarwalConfig } from '../settings';
 import type { NarwalDevice, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
+import { NarwalCloudApi } from './china-cloud-api';
+import { NarwalCloudError } from './china-cloud-api';
 
-/** Mainland China REST + MQTT adapter scaffold. No API calls are made yet. */
+/**
+ * First implementation stage: password login and cloud device discovery.
+ * MQTT and command methods remain deliberately disabled until the current
+ * app-version protocol has been validated against a real J4.
+ */
 export class ChinaCloudTransport implements NarwalTransport {
-  constructor(private readonly phone: string, private readonly password: string) { void this.phone; void this.password; }
-  async login(): Promise<void> { throw new Error('China cloud login is not implemented; current app protocol must be verified first.'); }
-  async discoverDevices(): Promise<NarwalDevice[]> { throw new Error('Narwal device discovery is not implemented yet.'); }
-  async connect(_device: NarwalDevice): Promise<void> { throw new Error('MQTT connection is not implemented yet.'); }
-  async getState(_device: NarwalDevice): Promise<VacuumState> { throw new Error('State subscription is not implemented yet.'); }
-  async start(_device: NarwalDevice): Promise<void> { throw new Error('Start command is not implemented yet.'); }
-  async pause(_device: NarwalDevice): Promise<void> { throw new Error('Pause command is not implemented yet.'); }
-  async resume(_device: NarwalDevice): Promise<void> { throw new Error('Resume command is not implemented yet.'); }
-  async returnToDock(_device: NarwalDevice): Promise<void> { throw new Error('Return-to-dock command is not implemented yet.'); }
-  async disconnect(): Promise<void> {}
+  private readonly cloud: NarwalCloudApi;
+
+  constructor(config: NarwalConfig) {
+    this.cloud = new NarwalCloudApi(config);
+  }
+
+  async login(): Promise<void> {
+    await this.cloud.login();
+  }
+
+  async discoverDevices(): Promise<NarwalDevice[]> {
+    return this.cloud.devices();
+  }
+
+  async connect(_device: NarwalDevice): Promise<void> {
+    throw new NarwalCloudError('MQTT transport is not enabled until broker discovery and J4 status messages are verified.');
+  }
+
+  async getState(_device: NarwalDevice): Promise<VacuumState> {
+    throw new NarwalCloudError('J4 status decoding is not implemented yet.');
+  }
+
+  async start(_device: NarwalDevice): Promise<void> {
+    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+  }
+
+  async pause(_device: NarwalDevice): Promise<void> {
+    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+  }
+
+  async resume(_device: NarwalDevice): Promise<void> {
+    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+  }
+
+  async returnToDock(_device: NarwalDevice): Promise<void> {
+    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+  }
+
+  async disconnect(): Promise<void> {
+    this.cloud.clearSession();
+  }
 }
