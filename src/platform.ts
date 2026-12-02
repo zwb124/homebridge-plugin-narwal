@@ -1,4 +1,4 @@
-import type { API, DynamicPlatformPlugin, Logger, MatterAccessory, PlatformConfig } from 'homebridge';
+import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, PlatformConfig } from 'homebridge';
 import { PLATFORM_NAME, PLUGIN_NAME, type NarwalConfig } from './settings';
 import type { NarwalDevice } from './models';
 import { ChinaCloudTransport } from './protocol/china-cloud';
@@ -8,7 +8,7 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
   private readonly transport: ChinaCloudTransport;
   private readonly matterAccessories = new Map<string, MatterAccessory>();
 
-  constructor(private readonly log: Logger, private readonly config: PlatformConfig & NarwalConfig, private readonly api: API) {
+  constructor(private readonly log: Logging, private readonly config: PlatformConfig & NarwalConfig, private readonly api: API) {
     this.transport = new ChinaCloudTransport(config.phone, config.password);
 
     if (!api.isMatterAvailable?.()) {
