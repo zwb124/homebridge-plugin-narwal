@@ -128,6 +128,19 @@ export class NarwalCloudApi {
     this.account = { token, uuid };
   }
 
+  async discoverBroker(): Promise<string> {
+    if (!this.account) await this.login();
+    const endpoint = await this.request(
+      'GET',
+      '/iot-broker-discover/app/v1/broker/discover?country=CN',
+    );
+    if (typeof endpoint !== 'string' || !endpoint.trim()) {
+      throw new NarwalCloudError('MQTT broker discovery response format is not recognized.');
+    }
+    // Keep the endpoint in memory only; never include cloud connection details in logs.
+    return endpoint.trim();
+  }
+
   async devices(): Promise<NarwalDevice[]> {
     if (!this.account) await this.login();
     const result = await this.request('GET', '/user-device-platform-server/device-info/getDeviceInfoList');
