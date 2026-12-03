@@ -101,3 +101,54 @@ export function inspectPayload(payload: Buffer): PayloadShape {
   if (fields) return { format: 'protobuf-like', size, protobufFields: fields };
   return { format: 'binary-unknown', size };
 }
+
+/**
+ * Compare two protobuf messages without decoding or exposing field values.
+ * Returns only field numbers whose raw encoded representation changed.
+ */
+export function changedTopLevelFields(previous: Buffer, current: Buffer): number[] | undefined {
+  const split = (data: Buffer): Map<number, Buffer[]> | undefined => {
+    if (data.length === 0 || data.length > 65_536) return undefined;
+    const result = new Map<number, Buffer[]>();
+    let offset = 0;
+    while (offset < data.length) {
+      const start = offset;
+      const tag = readVarint(data, offset);
+      if (!tag || tag.value === 0n) return undefined;
+      offset = tag.next;
+      const field = Number(tag.value >> 3n);
+      const wire = Number(tag.value & 7n);
+      if (field < 1 || field > 536_870_911) return undefined;
+      if (wire === 0) {
+        const value = readVarint(data, offset);
+        if (!value) return undefined;
+        offset = value.next;
+      } else if (wire === 1) {
+        offset += 8;
+      } else if (wire === 2) {
+        const length = readVarint(data, offset);
+        if (!length || length.value > BigInt(data.length)) return undefined;
+        offset = length.next + Number(length.value);
+      } else if (wire === 5) {
+        offset += 4;
+      } else {
+        return undefined;
+      }
+      if (offset > data.length) return undefined;
+      const values = result.get(field) ?? [];
+      values.push(data.subarray(start, offset));
+      result.set(field, values);
+    }
+    return result;
+  };
+
+  const before = split(previous);
+  const after = split(current);
+  if (!before || !after) return undefined;
+  const all = new Set([...before.keys(), ...after.keys()]);
+  return [...all].filter((field) => {
+    const left = before.get(field) ?? [];
+    const right = after.get(field) ?? [];
+    return left.length !== right.length || left.some((part, index) => !part.equals(right[index]));
+  }).sort((a, b) => a - b);
+}
