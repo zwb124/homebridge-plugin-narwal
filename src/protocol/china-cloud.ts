@@ -213,7 +213,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       throw new NarwalCloudError('Narwal did not return a usable map/room list; start-clean was not sent.');
     }
 
-    const cleanItems = this.mapInfo.roomIds.map((roomId, index) => {
+    const allowedRoomIds = this.mapInfo.roomIds.filter((roomId) => !this.mapInfo?.noGoRoomIds.includes(roomId));\n    if (allowedRoomIds.length === 0) {\n      throw new NarwalCloudError('All rooms on the map are marked as no-go; start-clean was not sent.');\n    }\n    const cleanItems = allowedRoomIds.map((roomId, index) => {
       const zone = Buffer.concat([encodeIntField(1, 1), encodeIntField(2, roomId)]);
       const params = Buffer.concat([
         encodeIntField(1, 4), // CLEAN_MODE_SWEEP_MOP_SYNC
