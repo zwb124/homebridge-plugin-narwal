@@ -135,9 +135,13 @@ export class ChinaCloudTransport implements NarwalTransport {
           this.log?.info(`Narwal J4 state update: task=${this.latestStatus.taskType ?? 'unknown'}, paused=${this.latestStatus.paused ?? 'unknown'}, battery=${this.latestStatus.batteryLevel ?? 'unknown'}.`);
         } else if (shortTopic === 'status/working_status') {
           const fields = decodeFields(stripNarwalFrame(payload));
-          this.latestWorkingStatus = Object.fromEntries(fields
-            .filter((field) => field.wire === 0 && [3, 4, 6].includes(field.number))
-            .map((field) => [field.number, Number(field.value)]));
+          const workingValues: Record<number, number> = {};
+          const coveredArea = fields.find((field) => field.number === 2 && field.wire === 5 && Buffer.isBuffer(field.value));
+          if (coveredArea && Buffer.isBuffer(coveredArea.value)) workingValues[2] = coveredArea.value.readFloatLE(0);
+          for (const field of fields) {
+            if (field.wire === 0 && [3, 4, 6].includes(field.number)) workingValues[field.number] = Number(field.value);
+          }
+          this.latestWorkingStatus = workingValues;
         }
       } catch {
         this.log?.warn(`Narwal MQTT payload could not be decoded for ${shortTopic || 'unknown topic'}.`);
