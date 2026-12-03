@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 /**
  * Minimal Narwal Protobuf/Narwal-frame codec.
  *
@@ -73,22 +75,18 @@ export function decodeFields(data: Buffer): ProtoField[] {
   return fields;
 }
 
-export function firstField(fields: ProtoField[], number: number): ProtoField | undefined {
-  return fields.find((field) => field.number === number);
-}
-
 export function fieldInt(fields: ProtoField[], number: number): number | undefined {
-  const field = firstField(fields, number);
+  const field = fields.find((item) => item.number === number);
   return field?.wire === 0 ? Number(field.value) : undefined;
 }
 
 export function fieldFloat(fields: ProtoField[], number: number): number | undefined {
-  const field = firstField(fields, number);
+  const field = fields.find((item) => item.number === number);
   return field?.wire === 5 && Buffer.isBuffer(field.value) ? field.value.readFloatLE(0) : undefined;
 }
 
 export function fieldBytes(fields: ProtoField[], number: number): Buffer | undefined {
-  const field = firstField(fields, number);
+  const field = fields.find((item) => item.number === number);
   return field?.wire === 2 && Buffer.isBuffer(field.value) ? field.value : undefined;
 }
 
@@ -116,22 +114,28 @@ export function buildNarwalFrame(uuid: string, body: Buffer): Buffer {
   return Buffer.concat([Buffer.from([0x01]), encodeVarint(identity.length), identity, body]);
 }
 
+function uuidV1(): string {
+  const random = randomBytes(8);
+  const timestamp = BigInt(Date.now()) * 10_000n + 0x01b21dd213814000n;
+  const timeLow = Number(timestamp & 0xffffffffn);
+  const timeMid = Number((timestamp >> 32n) & 0xffffn);
+  const timeHigh = Number((timestamp >> 48n) & 0x0fffn) | 0x1000;
+  const clock = ((random[0] << 8) | random[1]) & 0x3fff | 0x8000;
+  const node = Buffer.from(random.subarray(2, 8));
+  node[0] |= 0x01;
+  const hex = (value: number, width: number) => value.toString(16).padStart(width, '0');
+  return `${hex(timeLow, 8)}-${hex(timeMid, 4)}-${hex(timeHigh, 4)}-${hex(clock, 4)}-${node.toString('hex')}`;
+}
+
 export function buildCorrelationData(): Buffer {
-  const uuid = randomUuidV1Like();
   return Buffer.concat([
-    encodeStringField(1, uuid),
+    encodeStringField(1, uuidV1()),
     encodeIntField(3, 0),
     encodeIntField(4, Date.now()),
   ]);
 }
 
-function randomUuidV1Like(): string {
-  // The broker requires a UUID string in field 1; the original client uses UUID1.
-  // A UUID4 is accepted by the protobuf field and is unique per request.
-  return require('node:crypto').randomUUID() as string;
-}
-
-/** Decode only fields whose semantics are documented by the upstream app schema. */
+/** Decode only fields documented by the upstream Narwal app schema. */
 export function decodeRobotBaseStatus(payload: Buffer): {
   batteryLevel?: number; taskType?: number; paused?: boolean; idleStatus?: number;
   taskSubStatus?: number; stationContactType?: number; mapId?: number;
@@ -140,12 +144,14 @@ export function decodeRobotBaseStatus(payload: Buffer): {
   const taskBytes = fieldBytes(base, 3);
   const task = taskBytes ? decodeFields(taskBytes) : [];
   const battery = fieldFloat(base, 2);
+  const subStatus = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    .map((number) => fieldInt(task, number)).find((value) => value !== undefined);
   return {
     batteryLevel: battery !== undefined && Number.isFinite(battery) && battery >= 0 && battery <= 100 ? battery : undefined,
     taskType: fieldInt(task, 1),
     paused: fieldInt(task, 2) === undefined ? undefined : fieldInt(task, 2) === 1,
     idleStatus: fieldInt(task, 3),
-    taskSubStatus: fieldInt(task, 4) ?? fieldInt(task, 5) ?? fieldInt(task, 6) ?? fieldInt(task, 7) ?? fieldInt(task, 8) ?? fieldInt(task, 9) ?? fieldInt(task, 10) ?? fieldInt(task, 11) ?? fieldInt(task, 12) ?? fieldInt(task, 13) ?? fieldInt(task, 14) ?? fieldInt(task, 15) ?? fieldInt(task, 16) ?? fieldInt(task, 17) ?? fieldInt(task, 18) ?? fieldInt(task, 19) ?? fieldInt(task, 20) ?? fieldInt(task, 21) ?? fieldInt(task, 22) ?? fieldInt(task, 23),
+    taskSubStatus: subStatus,
     stationContactType: fieldInt(base, 11),
     mapId: fieldInt(base, 30),
   };
