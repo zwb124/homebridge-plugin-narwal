@@ -1,13 +1,24 @@
 /**
  * Safe structural inspection for unknown Narwal MQTT payloads.
  *
- * This deliberately reports only protobuf field numbers and wire types.
- * It never emits payload bytes, decoded values, strings, or nested content.
+ * Structural diagnostics expose only field numbers and wire types. A very
+ * small, topic-specific allowlist may additionally expose bounded numeric
+ * candidates to correlate J4 state transitions. No strings, bytes, hashes,
+ * map data, or arbitrary decoded values are emitted.
  */
 export interface PayloadShape {
   format: 'empty' | 'json' | 'utf8-text' | 'protobuf-like' | 'binary-unknown';
   size: number;
   protobufFields?: string;
+}
+
+interface ParsedField {
+  number: number;
+  wire: number;
+  encoded: Buffer;
+  integer?: bigint;
+  fixed32?: number;
+  data?: Buffer;
 }
 
 function readVarint(data: Buffer, offset: number): { value: bigint; next: number } | undefined {
@@ -22,61 +33,73 @@ function readVarint(data: Buffer, offset: number): { value: bigint; next: number
   return undefined;
 }
 
-function protobufFieldShape(data: Buffer): string | undefined {
+function parseFields(data: Buffer): ParsedField[] | undefined {
   if (data.length === 0 || data.length > 65_536) return undefined;
-
+  const result: ParsedField[] = [];
   let offset = 0;
-  let count = 0;
-  const fields = new Map<string, number>();
 
-  while (offset < data.length && count < 128) {
+  while (offset < data.length && result.length < 128) {
+    const start = offset;
     const tag = readVarint(data, offset);
     if (!tag || tag.value === 0n) return undefined;
     offset = tag.next;
+    const number = Number(tag.value >> 3n);
+    const wire = Number(tag.value & 7n);
+    if (number < 1 || number > 536_870_911) return undefined;
 
-    const fieldNumber = Number(tag.value >> 3n);
-    const wireType = Number(tag.value & 7n);
-    if (fieldNumber < 1 || fieldNumber > 536_870_911) return undefined;
-
-    const key = `${fieldNumber}:${wireType}`;
-    fields.set(key, (fields.get(key) ?? 0) + 1);
-
-    if (wireType === 0) {
+    const field: ParsedField = { number, wire, encoded: Buffer.alloc(0) };
+    if (wire === 0) {
       const value = readVarint(data, offset);
       if (!value) return undefined;
+      field.integer = value.value;
       offset = value.next;
-    } else if (wireType === 1) {
+    } else if (wire === 1) {
       offset += 8;
-    } else if (wireType === 2) {
+    } else if (wire === 2) {
       const length = readVarint(data, offset);
       if (!length || length.value > BigInt(data.length)) return undefined;
-      offset = length.next + Number(length.value);
-    } else if (wireType === 5) {
+      offset = length.next;
+      const end = offset + Number(length.value);
+      if (end > data.length) return undefined;
+      field.data = data.subarray(offset, end);
+      offset = end;
+    } else if (wire === 5) {
+      if (offset + 4 > data.length) return undefined;
+      field.fixed32 = data.readUInt32LE(offset);
       offset += 4;
     } else {
-      // Groups and reserved wire types are not expected in these messages.
       return undefined;
     }
-
     if (offset > data.length) return undefined;
-    count++;
+    field.encoded = data.subarray(start, offset);
+    result.push(field);
   }
 
-  if (offset !== data.length || count === 0) return undefined;
-  return [...fields.entries()]
+  return offset === data.length && result.length > 0 ? result : undefined;
+}
+
+function shapeOfFields(fields: ParsedField[]): string {
+  const counts = new Map<string, number>();
+  for (const field of fields) {
+    const key = `${field.number}:${field.wire}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()]
     .sort((a, b) => {
       const [af] = a[0].split(':').map(Number);
       const [bf] = b[0].split(':').map(Number);
       return af - bf;
     })
-    .map(([key, occurrences]) => `${key}x${occurrences}`)
+    .map(([key, count]) => `${key}x${count}`)
     .join(',');
 }
 
-/**
- * Classify a payload without exposing any of its contents.
- * A protobuf-like result is a structural hypothesis, not a schema decode.
- */
+function protobufFieldShape(data: Buffer): string | undefined {
+  const fields = parseFields(data);
+  return fields ? shapeOfFields(fields) : undefined;
+}
+
+/** Classify a payload; protobuf-like is a structural hypothesis, not a schema decode. */
 export function inspectPayload(payload: Buffer): PayloadShape {
   const size = payload.length;
   if (size === 0) return { format: 'empty', size };
@@ -102,53 +125,112 @@ export function inspectPayload(payload: Buffer): PayloadShape {
   return { format: 'binary-unknown', size };
 }
 
-/**
- * Compare two protobuf messages without decoding or exposing field values.
- * Returns only field numbers whose raw encoded representation changed.
- */
+/** Compare top-level Protobuf field encodings without exposing their contents. */
 export function changedTopLevelFields(previous: Buffer, current: Buffer): number[] | undefined {
-  const split = (data: Buffer): Map<number, Buffer[]> | undefined => {
-    if (data.length === 0 || data.length > 65_536) return undefined;
+  const before = parseFields(previous);
+  const after = parseFields(current);
+  if (!before || !after) return undefined;
+  const group = (fields: ParsedField[]) => {
     const result = new Map<number, Buffer[]>();
-    let offset = 0;
-    while (offset < data.length) {
-      const start = offset;
-      const tag = readVarint(data, offset);
-      if (!tag || tag.value === 0n) return undefined;
-      offset = tag.next;
-      const field = Number(tag.value >> 3n);
-      const wire = Number(tag.value & 7n);
-      if (field < 1 || field > 536_870_911) return undefined;
-      if (wire === 0) {
-        const value = readVarint(data, offset);
-        if (!value) return undefined;
-        offset = value.next;
-      } else if (wire === 1) {
-        offset += 8;
-      } else if (wire === 2) {
-        const length = readVarint(data, offset);
-        if (!length || length.value > BigInt(data.length)) return undefined;
-        offset = length.next + Number(length.value);
-      } else if (wire === 5) {
-        offset += 4;
-      } else {
-        return undefined;
-      }
-      if (offset > data.length) return undefined;
-      const values = result.get(field) ?? [];
-      values.push(data.subarray(start, offset));
-      result.set(field, values);
+    for (const field of fields) {
+      const values = result.get(field.number) ?? [];
+      values.push(field.encoded);
+      result.set(field.number, values);
     }
     return result;
   };
-
-  const before = split(previous);
-  const after = split(current);
-  if (!before || !after) return undefined;
-  const all = new Set([...before.keys(), ...after.keys()]);
-  return [...all].filter((field) => {
-    const left = before.get(field) ?? [];
-    const right = after.get(field) ?? [];
-    return left.length !== right.length || left.some((part, index) => !part.equals(right[index]));
+  const left = group(before);
+  const right = group(after);
+  const all = new Set([...left.keys(), ...right.keys()]);
+  return [...all].filter((number) => {
+    const a = left.get(number) ?? [];
+    const b = right.get(number) ?? [];
+    return a.length !== b.length || a.some((part, index) => !part.equals(b[index]));
   }).sort((a, b) => a - b);
+}
+
+/** Describe the nested field layout only; nested values remain suppressed. */
+export function inspectNestedField(payload: Buffer, parentField: number): string | undefined {
+  const fields = parseFields(payload);
+  const nested = fields?.find((field) => field.number === parentField && field.wire === 2)?.data;
+  if (!nested) return undefined;
+  const children = parseFields(nested);
+  return children ? shapeOfFields(children) : undefined;
+}
+
+/** Compare child field encodings inside one length-delimited parent field. */
+export function changedNestedFields(previous: Buffer, current: Buffer, parentField: number): number[] | undefined {
+  const getChildren = (payload: Buffer) => {
+    const fields = parseFields(payload);
+    const nested = fields?.find((field) => field.number === parentField && field.wire === 2)?.data;
+    return nested ? parseFields(nested) : undefined;
+  };
+  const before = getChildren(previous);
+  const after = getChildren(current);
+  if (!before || !after) return undefined;
+  const group = (fields: ParsedField[]) => {
+    const result = new Map<number, Buffer[]>();
+    for (const field of fields) {
+      const values = result.get(field.number) ?? [];
+      values.push(field.encoded);
+      result.set(field.number, values);
+    }
+    return result;
+  };
+  const left = group(before);
+  const right = group(after);
+  const all = new Set([...left.keys(), ...right.keys()]);
+  return [...all].filter((number) => {
+    const a = left.get(number) ?? [];
+    const b = right.get(number) ?? [];
+    return a.length !== b.length || a.some((part, index) => !part.equals(b[index]));
+  }).sort((a, b) => a - b);
+}
+
+/**
+ * Emit only a tightly allowlisted set of bounded numeric candidates.
+ * These labels are hypotheses for J4 correlation, not confirmed semantics.
+ */
+export function inspectCandidateValues(topic: string, payload: Buffer): string | undefined {
+  const fields = parseFields(payload);
+  if (!fields) return undefined;
+  const values: string[] = [];
+  const boundedInteger = (value: bigint | undefined, maximum: bigint): string | undefined =>
+    value !== undefined && value <= maximum ? value.toString() : undefined;
+
+  if (topic === 'status/working_status') {
+    for (const number of [8, 9]) {
+      const field = fields.find((item) => item.number === number && item.wire === 0);
+      const value = boundedInteger(field?.integer, 1_000_000n);
+      if (value !== undefined) values.push(`working.field${number}?${value}`);
+    }
+  }
+
+  if (topic === 'status/robot_base_status') {
+    const batteryCandidate = fields.find((item) => item.number === 2 && item.wire === 5)?.fixed32;
+    if (batteryCandidate !== undefined) {
+      const bytes = Buffer.allocUnsafe(4);
+      bytes.writeUInt32LE(batteryCandidate, 0);
+      const value = bytes.readFloatLE(0);
+      if (Number.isFinite(value) && value >= 0 && value <= 100) {
+        values.push(`base.field2_float?${value.toFixed(2)}`);
+      }
+    }
+
+    const contactCandidate = fields.find((item) => item.number === 11 && item.wire === 0);
+    const contactValue = boundedInteger(contactCandidate?.integer, 16n);
+    if (contactValue !== undefined) values.push(`base.field11?${contactValue}`);
+
+    const nested = fields.find((item) => item.number === 3 && item.wire === 2)?.data;
+    const children = nested ? parseFields(nested) : undefined;
+    if (children) {
+      for (const number of [1, 2]) {
+        const child = children.find((item) => item.number === number && item.wire === 0);
+        const value = boundedInteger(child?.integer, 65_535n);
+        if (value !== undefined) values.push(`base.field3.child${number}?${value}`);
+      }
+    }
+  }
+
+  return values.length ? values.join(', ') : undefined;
 }
