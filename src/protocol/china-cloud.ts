@@ -72,7 +72,7 @@ export class ChinaCloudTransport implements NarwalTransport {
   private readonly pending = new Map<string, PendingReply>();
   private latestStatus: J4Status = {};
   private latestWorkingStatus: Record<number, number> = {};
-  private mapInfo?: { mapId?: number; roomIds: number[] };
+  private mapInfo?: { mapId?: number; roomIds: number[]; noGoRoomIds: number[] };
 
   constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
