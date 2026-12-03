@@ -10,16 +10,14 @@ export interface PayloadShape {
   protobufFields?: string;
 }
 
-function readVarint(data: Buffer, offset: number): { value: number; next: number } | undefined {
-  let value = 0;
-  let shift = 0;
+function readVarint(data: Buffer, offset: number): { value: bigint; next: number } | undefined {
+  let value = 0n;
+  let shift = 0n;
   for (let i = 0; i < 10 && offset < data.length; i++) {
     const byte = data[offset++];
-    value += (byte & 0x7f) * (2 ** shift);
-    if ((byte & 0x80) === 0) {
-      return Number.isSafeInteger(value) ? { value, next: offset } : undefined;
-    }
-    shift += 7;
+    value |= BigInt(byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) return { value, next: offset };
+    shift += 7n;
   }
   return undefined;
 }
@@ -33,11 +31,11 @@ function protobufFieldShape(data: Buffer): string | undefined {
 
   while (offset < data.length && count < 128) {
     const tag = readVarint(data, offset);
-    if (!tag || tag.value === 0) return undefined;
+    if (!tag || tag.value === 0n) return undefined;
     offset = tag.next;
 
-    const fieldNumber = Math.floor(tag.value / 8);
-    const wireType = tag.value & 7;
+    const fieldNumber = Number(tag.value >> 3n);
+    const wireType = Number(tag.value & 7n);
     if (fieldNumber < 1 || fieldNumber > 536_870_911) return undefined;
 
     const key = `${fieldNumber}:${wireType}`;
@@ -51,8 +49,8 @@ function protobufFieldShape(data: Buffer): string | undefined {
       offset += 8;
     } else if (wireType === 2) {
       const length = readVarint(data, offset);
-      if (!length || length.value > data.length) return undefined;
-      offset = length.next + length.value;
+      if (!length || length.value > BigInt(data.length)) return undefined;
+      offset = length.next + Number(length.value);
     } else if (wireType === 5) {
       offset += 4;
     } else {
