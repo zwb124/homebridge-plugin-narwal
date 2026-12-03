@@ -1,51 +1,64 @@
 # homebridge-plugin-narwal
 
-通用云鲸扫拖机器人 Homebridge 插件。**新版本只面向 Homebridge 2.5.0+ 的 Matter 接入，不提供旧版 HAP 开关/风扇模拟兼容。**
+云鲸扫拖机器人 Homebridge 插件，使用 Homebridge 2.5.0+ 的 Matter Robotic Vacuum Cleaner（RVC）设备类型接入 Apple Home。**不创建 HAP 开关、风扇或其他模拟配件。**
 
-## Apple Home 原生扫地机器人
+## 功能
 
-Apple Home 从 iOS/iPadOS/tvOS 18.4 起支持通过 Matter 接入扫地机器人。Homebridge 2.5.0+ 也提供 Matter API 和 Robotic Vacuum Cleaner（RVC）设备类型，因此本项目将使用 Matter RVC，而不是把机器人伪装成开关或风扇。
+- 中国大陆云端手机号 + 密码登录、设备自动发现
+- MQTT 5 + TLS 云端连接
+- Matter RVC 设备注册
+- Apple Home 清扫启动、暂停、继续、原地停止、召回基站
+- 电量、清扫状态、暂停状态、回充和充电状态同步
+- 默认清扫模式为原生「先扫后拖」
+- 通过 MQTT 响应确认控制命令；命令拒绝或超时会向 Matter 控制器返回错误，不会伪报成功
 
-Homebridge 的 Matter 实现目前属于社区实现，尚未取得 CSA Matter 认证；配对时控制器可能显示未认证提示。
+目前每个平台实例控制账号设备列表中发现的第一台机器人。多机器人独立连接将在后续版本扩展。
 
-## 开发状态
+## Apple Home
 
-当前项目已建立 Matter RVC 接入骨架，并已通过 GitHub Actions 的 TypeScript 构建检查。
+Apple Home 需使用支持 Matter RVC 的系统版本（iOS/iPadOS/tvOS 18.4+）。Homebridge 需要 2.5.0 或更新版本，并在对应 Bridge 中启用 Matter。
 
-### 已实现（实验阶段）
-- 中国大陆云端手机号 + 密码登录、设备列表发现
-- MQTT Broker 发现
-- MQTT 5 + TLS 连接（8883 默认端口）
-- 使用设备实时返回的 productId/deviceId 订阅只读状态主题
-- MQTT 连接和订阅过程不记录凭据、Token、UUID、设备 ID 或原始 payload
-- 首条状态消息仅记录脱敏主题名，不输出原始数据
+本插件使用 Homebridge 社区 Matter 实现，尚非 CSA 认证产品；配对时控制器可能显示未认证提示。添加成功后，机器人会作为扫地机器人设备显示，而不是开关/风扇。
 
-### 尚未实现 / 尚未验证
-- J4 MQTT Protobuf 消息解码及电量、在线、充电和清扫状态解析
-- 启动、暂停、继续、回充命令及其响应
-- Matter RVC 真机配对与状态同步
+## 安装配置
 
-**因此当前版本仍不能安装后控制机器人，也不会把未验证设备暴露到 Apple Home。** 需要先在用户自己的 Homebridge 环境中验证账号登录与设备发现。若云鲸要求验证码或其他验证，插件不会绕过验证机制。
+在 Homebridge 插件页面安装本项目，并添加平台配置：
 
-### J4 协议研究
+- `phone`：云鲸账号手机号
+- `password`：云鲸账号密码
+- `areaCode`：手机号国家/地区区号（如有需要）
+- `refreshIntervalSeconds`：状态同步间隔，默认 15 秒，允许 5–300 秒
 
-参考：[chliny/ha-narwal](https://github.com/chliny/ha-narwal)。其 Mainland China REST + MQTT 5/TLS 实现基于旧版 App 2.6.90。你的 App 版本为 2.11.80，因此我们不复制旧版版本代码，也不假设旧版请求头完全兼容。
+配置示例：
 
-详见 [协议研究记录](docs/protocol-research.md)。
+```json
+{
+  "platform": "NarwalPlatform",
+  "phone": "你的云鲸账号手机号",
+  "password": "你的云鲸账号密码",
+  "refreshIntervalSeconds": 15
+}
+```
 
-## 系统要求
+若云鲸账号要求验证码或额外验证，插件不会绕过账号安全机制。
 
-- Homebridge 2.5.0 或更新版本
-- Node.js 22 或更新版本
-- Homebridge 中启用 Matter
-- Apple Home 端使用支持 Matter RVC 的系统版本（iOS/iPadOS/tvOS 18.4+）
+## 操作对应关系
 
-## 安全
+| Apple Home / Matter 操作 | 机器人行为 |
+|---|---|
+| 启动 / Cleaning | 启动清扫（先扫后拖） |
+| 暂停 | 暂停当前任务 |
+| 恢复 | 继续当前任务 |
+| 停止 / Idle | 原地停止，不自动回基站 |
+| 回充 / Go Home | 召回基站 |
 
-- 不要把账号密码、Token、UUID、手机号、设备 ID、序列号或原始 MQTT payload 写入日志。
-- Homebridge config.json 可能明文保存账号密码，请保护配置文件和备份。
-- 不绕过验证码、人机验证、速率限制或其他账号安全机制。
-- 控制命令仍保持禁用状态，直到 J4 的消息格式和响应流程完成真机验证。
+停止和召回基站是两个独立操作，行为不同。
+
+## 安全与隐私
+
+- 不在日志中输出账号密码、Token、UUID、手机号、设备 ID、序列号或原始 MQTT payload。
+- Homebridge 的配置文件可能明文保存账号密码，请保护配置文件和备份。
+- 插件不会绕过验证码、人机验证、速率限制或其他账号安全机制。
 
 ## 开发
 
@@ -54,7 +67,7 @@ npm install
 npm run build
 ```
 
-本项目使用独立通信适配器和型号能力注册表，避免将单一型号的协议和功能写死在通用核心中。
+协议结构参考 [chliny/ha-narwal](https://github.com/chliny/ha-narwal) 与 [nadavbau/narwal-integration](https://github.com/nadavbau/narwal-integration)。后者采用 MIT License，第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## License
 
