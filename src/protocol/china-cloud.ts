@@ -4,6 +4,7 @@ import type { NarwalConfig } from '../settings';
 import type { NarwalDevice, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
 import { NarwalCloudApi, NarwalCloudError } from './china-cloud-api';
+import { inspectPayload } from './payload-inspector';
 
 const READ_ONLY_TOPICS = [
   'status/robot_base_status',
@@ -30,6 +31,8 @@ export class ChinaCloudTransport implements NarwalTransport {
   private client?: MqttClient;
   private connectedDevice?: NarwalDevice;
   private receivedMessages = 0;
+  private readonly topicMessageCounts = new Map<string, number>();
+  private readonly inspectedTopics = new Set<string>();
 
   constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
@@ -83,16 +86,30 @@ export class ChinaCloudTransport implements NarwalTransport {
     this.client = client;
     this.connectedDevice = device;
     this.receivedMessages = 0;
+    this.topicMessageCounts.clear();
+    this.inspectedTopics.clear();
     client.on('error', () => {
       this.log?.warn('Narwal MQTT reported a connection error; sensitive broker details were suppressed.');
     });
-    client.on('message', (topic: string, _payload: Buffer) => {
-      // Do not log raw payloads: they may contain household map and device data.
+    client.on('message', (topic: string, payload: Buffer) => {
+      // Never log payload bytes or decoded values: they may contain household map
+      // data, device identifiers, or other private information.
       this.receivedMessages += 1;
-      if (this.receivedMessages === 1) {
-        const prefix = `/${device.productId}/${device.id}/`;
-        const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
-        this.log?.info(`Narwal J4 MQTT first state message received (${shortTopic}). Payload decoding is not enabled yet.`);
+      const prefix = `/${device.productId}/${device.id}/`;
+      const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
+      const topicCount = (this.topicMessageCounts.get(shortTopic) ?? 0) + 1;
+      this.topicMessageCounts.set(shortTopic, topicCount);
+
+      // Emit one structural fingerprint per topic, without exposing payload content.
+      if (!this.inspectedTopics.has(shortTopic)) {
+        this.inspectedTopics.add(shortTopic);
+        const shape = inspectPayload(payload);
+        const fields = shape.protobufFields ? ` fields=[${shape.protobufFields}]` : '';
+        this.log?.info(`Narwal MQTT payload structure (${shortTopic}): format=${shape.format}, bytes=${shape.size}${fields}. Values and raw payload are suppressed.`);
+      }
+
+      if (this.receivedMessages % 50 === 0) {
+        this.log?.info(`Narwal MQTT diagnostic: received ${this.receivedMessages} messages across ${this.topicMessageCounts.size} topic(s); per-topic payload values remain suppressed.`);
       }
     });
 
