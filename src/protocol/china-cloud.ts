@@ -224,10 +224,11 @@ export class ChinaCloudTransport implements NarwalTransport {
     const cleanItems = allowedRoomIds.map((roomId, index) => {
       const zone = Buffer.concat([encodeIntField(1, 1), encodeIntField(2, roomId)]);
       const params = Buffer.concat([
-        encodeIntField(1, 4), // CLEAN_MODE_SWEEP_MOP_SYNC
+        encodeIntField(1, 4), // CLEAN_MODE_SWEEP_THEN_MOP
         encodeIntField(2, 2), // FAN_LEVEL_NORMAL
         encodeIntField(4, 2), // MOP_HUMIDITY_NORMAL
-        encodeIntField(7, 1), // one synchronous sweep+mop pass
+        encodeIntField(5, 1), // one vacuum pass (sweepTime)
+        encodeIntField(6, 1), // one mop pass (mopTime)
       ]);
       const item = Buffer.concat([
         encodeMessageField(1, zone),
@@ -239,7 +240,7 @@ export class ChinaCloudTransport implements NarwalTransport {
     const task = Buffer.concat([
       encodeIntField(1, this.mapInfo.mapId),
       ...cleanItems,
-      encodeIntField(5, 4), // TASK_TYPE_GENERAL_SWEEP_MOP_SYNC
+      encodeIntField(5, 3), // TASK_TYPE_GENERAL_SWEEP_THEN_MOP
     ]);
     const request = encodeMessageField(1, task);
     await this.sendCommand('clean/start_clean', request);
