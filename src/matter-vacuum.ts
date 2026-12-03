@@ -73,14 +73,16 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
         changeToMode: async ({ newMode }) => {
           if (newMode === RUN_MODE_CLEANING) {
             await transport.start(device);
+            await updateRunMode(RUN_MODE_CLEANING);
             await updateOperational(1);
             return;
           }
 
           if (newMode === RUN_MODE_IDLE) {
-            // Selecting Idle stops the cleaning task by returning the robot to its dock.
-            await transport.returnToDock(device);
-            await updateOperational(64);
+            // Idle/Stop ends the current task in place; it does not recall to dock.
+            await transport.stop(device);
+            await updateRunMode(RUN_MODE_IDLE);
+            await updateOperational(0);
             return;
           }
 
