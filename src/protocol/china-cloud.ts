@@ -4,7 +4,7 @@ import type { NarwalConfig } from '../settings';
 import type { NarwalDevice, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
 import { NarwalCloudApi, NarwalCloudError } from './china-cloud-api';
-import { inspectPayload } from './payload-inspector';
+import { changedTopLevelFields, inspectPayload } from './payload-inspector';
 
 const READ_ONLY_TOPICS = [
   'status/robot_base_status',
@@ -33,6 +33,7 @@ export class ChinaCloudTransport implements NarwalTransport {
   private receivedMessages = 0;
   private readonly topicMessageCounts = new Map<string, number>();
   private readonly inspectedTopics = new Set<string>();
+  private readonly previousPayloads = new Map<string, Buffer>();
 
   constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
@@ -88,6 +89,7 @@ export class ChinaCloudTransport implements NarwalTransport {
     this.receivedMessages = 0;
     this.topicMessageCounts.clear();
     this.inspectedTopics.clear();
+    this.previousPayloads.clear();
     client.on('error', () => {
       this.log?.warn('Narwal MQTT reported a connection error; sensitive broker details were suppressed.');
     });
@@ -98,6 +100,17 @@ export class ChinaCloudTransport implements NarwalTransport {
       const prefix = `/${device.productId}/${device.id}/`;
       const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
       this.topicMessageCounts.set(shortTopic, (this.topicMessageCounts.get(shortTopic) ?? 0) + 1);
+
+      // Compare messages in memory and report only changed field numbers.
+      // Never log field values, hashes, strings, or raw bytes.
+      const previous = this.previousPayloads.get(shortTopic);
+      if (previous) {
+        const changed = changedTopLevelFields(previous, payload);
+        if (changed && changed.length > 0) {
+          this.log?.info(`Narwal MQTT payload fields changed (${shortTopic}): [${changed.join(',')}]. Field values are suppressed.`);
+        }
+      }
+      this.previousPayloads.set(shortTopic, Buffer.from(payload));
 
       // Emit one structural fingerprint per topic, without exposing payload content.
       if (!this.inspectedTopics.has(shortTopic)) {
