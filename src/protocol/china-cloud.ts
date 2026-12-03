@@ -144,12 +144,11 @@ export class ChinaCloudTransport implements NarwalTransport {
       }
     });
 
-    const topics = [
-      ...PUSH_TOPICS.map((topic) => ({ topic: prefix + topic, qos: 0 as const })),
-      ...COMMAND_TOPICS.map((topic) => ({ topic: prefix + topic + '/response', qos: 0 as const })),
-    ];
+    const subscriptions: Record<string, { qos: 0 }> = {};
+    for (const topic of PUSH_TOPICS) subscriptions[prefix + topic] = { qos: 0 };
+    for (const topic of COMMAND_TOPICS) subscriptions[prefix + topic + '/response'] = { qos: 0 };
     try {
-      await client.subscribeAsync(topics);
+      await client.subscribeAsync(subscriptions);
     } catch {
       await this.disconnect();
       throw new NarwalCloudError('Narwal MQTT connected, but required status or command-response subscriptions were rejected.');
