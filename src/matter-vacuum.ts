@@ -16,7 +16,7 @@ const OPERATIONAL_STATES = [
 ];
 
 function getRunMode(activity: VacuumState['activity']): number {
-  return activity === 'cleaning' ? RUN_MODE_CLEANING : RUN_MODE_IDLE;
+  return activity === 'cleaning' || activity === 'paused' ? RUN_MODE_CLEANING : RUN_MODE_IDLE;
 }
 
 function getOperationalState(state: VacuumState): number {
@@ -38,13 +38,7 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
     { label: 'Cleaning', mode: RUN_MODE_CLEANING, modeTags: [{ value: 16385 }] },
   ];
 
-  const updateOperational = (operationalState: number) =>
-    matter.updateAccessoryState(uuid, matter.clusterNames.RvcOperationalState, { operationalState });
-
-  const updateRunMode = (currentMode: number) =>
-    matter.updateAccessoryState(uuid, matter.clusterNames.RvcRunMode, { currentMode });
-
-  const accessory: MatterAccessory = {
+  return {
     UUID: uuid,
     displayName: device.name,
     deviceType: matter.deviceTypes.RoboticVacuumCleaner,
@@ -73,42 +67,23 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
         changeToMode: async ({ newMode }) => {
           if (newMode === RUN_MODE_CLEANING) {
             await transport.start(device);
-            await updateRunMode(RUN_MODE_CLEANING);
-            await updateOperational(1);
             return;
           }
-
           if (newMode === RUN_MODE_IDLE) {
-            // Idle/Stop ends the current task in place; it does not recall to dock.
+            // Stop ends the current task in place; it does not recall to dock.
             await transport.stop(device);
-            await updateRunMode(RUN_MODE_IDLE);
-            await updateOperational(0);
             return;
           }
-
           throw new Error('Unsupported run mode for this device.');
         },
       },
       rvcOperationalState: {
-        pause: async () => {
-          await transport.pause(device);
-          await updateOperational(2);
-        },
-        resume: async () => {
-          await transport.resume(device);
-          await updateRunMode(RUN_MODE_CLEANING);
-          await updateOperational(1);
-        },
-        goHome: async () => {
-          await transport.returnToDock(device);
-          await updateRunMode(RUN_MODE_IDLE);
-          await updateOperational(64);
-        },
+        pause: async () => { await transport.pause(device); },
+        resume: async () => { await transport.resume(device); },
+        goHome: async () => { await transport.returnToDock(device); },
       },
     },
   };
-
-  return accessory;
 }
 
 export async function syncMatterVacuumState(api: API, device: NarwalDevice, transport: NarwalTransport): Promise<void> {
