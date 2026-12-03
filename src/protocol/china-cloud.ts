@@ -96,8 +96,8 @@ export class ChinaCloudTransport implements NarwalTransport {
       this.log?.warn('Narwal MQTT reported a connection error; sensitive broker details were suppressed.');
     });
     client.on('message', (topic: string, payload: Buffer) => {
-      // Never log payload bytes or decoded values: they may contain household map
-      // data, device identifiers, or other private information.
+      // Never log payload bytes or arbitrary decoded values: they may contain
+      // household map data, identifiers, or other private information.
       this.receivedMessages += 1;
       const prefix = `/${device.productId}/${device.id}/`;
       const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
@@ -147,7 +147,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       }
 
       if (this.receivedMessages % 50 === 0) {
-        this.log?.info(`Narwal MQTT diagnostic: received ${this.receivedMessages} messages across ${this.topicMessageCounts.size} topic(s); per-topic payload values remain suppressed.`);
+        this.log?.info(`Narwal MQTT diagnostic: received ${this.receivedMessages} messages across ${this.topicMessageCounts.size} topic(s); unlisted per-topic payload values remain suppressed.`);
       }
     });
 
