@@ -102,3 +102,43 @@
 
 日志没有把五个用户动作逐一标注为时间戳，因此不能仅凭当前片段将某个数值变化确定归因于“启动、暂停、恢复、停止或返航”。下一轮应在每个动作前后留出稳定间隔，并记录动作的分钟/秒时间，以完成相关性验证。所有字段仍标注为候选；不据此启用控制或注册 Matter RVC。
 
+
+
+## 2026-12-03：与官方 App Schema 交叉核对及移植
+
+新增参考：[nadavbau/narwal-integration](https://github.com/nadavbau/narwal-integration)。该项目的协议说明称，其 Protobuf 字段来自官方 Narwal Android App 2.11.90 的消息定义，真实设备验证对象为 Freo X Ultra、固件 v01.09.01.00。项目声明采用 MIT License；本仓库已在 `THIRD_PARTY_NOTICES.md` 保留来源和许可声明。
+
+**重要限制：** 参考项目并非在用户的 J4 上完成控制验证。虽然其产品密钥/产品组与 J4 有关联，不能将其所有行为无条件视为 J4 已验证。以下映射先与用户 J4 日志交叉比对，再安排独立真机控制测试。
+
+### 与 J4 日志吻合的状态字段
+
+| J4 日志中的字段 | App Schema 定义 | 交叉核对 |
+|---|---|---|
+| `robot_base_status` field 2，wire 5 | `batteryPercentage` float32 | 日志值按 float32 解读为 100.00；等待电量变化时再确认 |
+| `robot_base_status` field 3 子字段 1 | `robotTaskStatus.task` | J4 观察到 1 → 2 → 10 → 1，分别对应 IDLE → SWEEP → RECALL → IDLE，与动作顺序吻合 |
+| `robot_base_status` field 3 子字段 2 | `robotTaskStatus.pauseStatus` bool | J4 日志出现 1，与暂停标志吻合 |
+| `robot_base_status` field 11 | `stationContactType` enum | J4 观察到 2 → 1 → 2；Schema 定义 1=NOT_CONTACTED、2=CONTACTED、3=CHARGING，与离站/返站变化吻合 |
+| `working_status` field 2 | `coveredArea` float | 对应清扫面积候选 |
+| `working_status` field 3/4/6 | `timeConsuming` / `remainedTime` / `cleaningZoneId` | 与 J4 第二轮出现并变化的字段号一致 |
+
+因此，先前日志中 `field3.child1` 和 `field3.child2` 的“未知候选”判断已被上游 App Schema 显著加强；尤其任务类型变化与用户五步操作序列吻合。字段 11 的语义也得到独立 Schema 支持。
+
+### 已移植到 TypeScript 的协议部分
+
+- Narwal frame：`0x01 + varint(length) + {1: uuid, 2: uuid} + protobuf body`。
+- Protobuf wire 编解码、MQTT 5 `ResponseTopic` / `CorrelationData` 请求响应关联。
+- 显式订阅状态主题和控制命令响应主题；请求按 QoS 0 发布。
+- 状态解码：电量、任务类型、暂停标志、基站接触状态、地图 ID。
+- 控制命令主题：`task/pause`、`task/resume`、`task/force_end`、`supply/recall`。
+- 启动清扫：先读取地图和房间列表，再构造 `clean/start_clean` 请求；跳过 Schema 标记的整房禁区，不猜测地图 ID 或房间 ID。
+- Matter 的 Idle/停止动作对应 `task/force_end`（原地停止）；GoHome 对应 `supply/recall`（返回基站）。
+
+当前代码已经具备这些协议实现，但**尚未对用户 J4 发送任何控制命令**。Matter RVC 注册继续保持关闭，直到先完成状态样本验证、唤醒流程检查及用户授权的逐项控制测试。当前启动清扫默认构造为扫拖同步模式、普通吸力和普通湿度；真机试验前必须明确告知这一默认行为。
+
+### 下一轮验证计划
+
+1. 先在 J4 上确认新状态解码日志是否显示任务类型 1/2/10、暂停布尔值和基站接触枚举。
+2. 实现并验证官方 App 的休眠唤醒序列（`notify_app_event` 后请求式 `active_robot_publish`）；机器人休眠时不得直接假设命令已执行。
+3. 经用户确认后，逐项验证暂停、恢复、原地停止、回基站；最后单独测试启动清扫。
+4. 任一响应超时或返回失败码，都不得在 HomeKit 中乐观更新状态。
+5. 验证全部通过后再注册 Matter RVC；不发布 npm 版本，直到用户明确同意。
