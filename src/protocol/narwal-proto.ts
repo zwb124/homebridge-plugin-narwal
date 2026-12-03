@@ -1,0 +1,164 @@
+/**
+ * Minimal Narwal Protobuf/Narwal-frame codec.
+ *
+ * Field definitions are adapted from nadavbau/narwal-integration (MIT),
+ * whose schema is generated from the official Narwal Android app 2.11.90.
+ * The source integration's live device validation was on Freo X Ultra; J4
+ * compatibility must still be confirmed on hardware.
+ */
+export interface ProtoField { number: number; wire: number; value: bigint | Buffer; }
+
+export function encodeVarint(input: number | bigint): Buffer {
+  let value = BigInt(input);
+  if (value < 0n) value = BigInt.asUintN(64, value);
+  const out: number[] = [];
+  while (value > 0x7fn) {
+    out.push(Number(value & 0x7fn) | 0x80);
+    value >>= 7n;
+  }
+  out.push(Number(value));
+  return Buffer.from(out);
+}
+
+export function encodeStringField(number: number, value: string): Buffer {
+  const data = Buffer.from(value, 'utf8');
+  return Buffer.concat([encodeVarint((number << 3) | 2), encodeVarint(data.length), data]);
+}
+
+export function encodeIntField(number: number, value: number): Buffer {
+  return Buffer.concat([encodeVarint(number << 3), encodeVarint(value)]);
+}
+
+export function encodeMessageField(number: number, value: Buffer): Buffer {
+  return Buffer.concat([encodeVarint((number << 3) | 2), encodeVarint(value.length), value]);
+}
+
+export function decodeFields(data: Buffer): ProtoField[] {
+  const fields: ProtoField[] = [];
+  let offset = 0;
+  const read = (): bigint => {
+    let value = 0n;
+    let shift = 0n;
+    for (let i = 0; i < 10; i += 1) {
+      if (offset >= data.length) throw new Error('Truncated Protobuf varint');
+      const byte = data[offset++];
+      value |= BigInt(byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) return value;
+      shift += 7n;
+    }
+    throw new Error('Invalid Protobuf varint');
+  };
+  while (offset < data.length) {
+    const tag = read();
+    const number = Number(tag >> 3n);
+    const wire = Number(tag & 7n);
+    if (number <= 0) throw new Error('Invalid Protobuf field');
+    if (wire === 0) fields.push({ number, wire, value: read() });
+    else if (wire === 1) {
+      if (offset + 8 > data.length) throw new Error('Truncated Protobuf fixed64');
+      fields.push({ number, wire, value: data.subarray(offset, offset + 8) });
+      offset += 8;
+    } else if (wire === 2) {
+      const length = Number(read());
+      if (!Number.isSafeInteger(length) || length < 0 || offset + length > data.length) throw new Error('Invalid Protobuf length');
+      fields.push({ number, wire, value: data.subarray(offset, offset + length) });
+      offset += length;
+    } else if (wire === 5) {
+      if (offset + 4 > data.length) throw new Error('Truncated Protobuf fixed32');
+      fields.push({ number, wire, value: data.subarray(offset, offset + 4) });
+      offset += 4;
+    } else throw new Error('Unsupported Protobuf wire type');
+    if (fields.length > 4096) throw new Error('Protobuf field limit exceeded');
+  }
+  return fields;
+}
+
+export function firstField(fields: ProtoField[], number: number): ProtoField | undefined {
+  return fields.find((field) => field.number === number);
+}
+
+export function fieldInt(fields: ProtoField[], number: number): number | undefined {
+  const field = firstField(fields, number);
+  return field?.wire === 0 ? Number(field.value) : undefined;
+}
+
+export function fieldFloat(fields: ProtoField[], number: number): number | undefined {
+  const field = firstField(fields, number);
+  return field?.wire === 5 && Buffer.isBuffer(field.value) ? field.value.readFloatLE(0) : undefined;
+}
+
+export function fieldBytes(fields: ProtoField[], number: number): Buffer | undefined {
+  const field = firstField(fields, number);
+  return field?.wire === 2 && Buffer.isBuffer(field.value) ? field.value : undefined;
+}
+
+export function stripNarwalFrame(raw: Buffer): Buffer {
+  if (raw.length < 2 || raw[0] !== 0x01) return raw;
+  let offset = 1;
+  let length = 0n;
+  let shift = 0n;
+  for (let i = 0; i < 10; i += 1) {
+    if (offset >= raw.length) throw new Error('Truncated Narwal frame');
+    const byte = raw[offset++];
+    length |= BigInt(byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) {
+      const end = offset + Number(length);
+      if (!Number.isSafeInteger(end) || end > raw.length) throw new Error('Invalid Narwal frame length');
+      return raw.subarray(end);
+    }
+    shift += 7n;
+  }
+  throw new Error('Invalid Narwal frame length');
+}
+
+export function buildNarwalFrame(uuid: string, body: Buffer): Buffer {
+  const identity = Buffer.concat([encodeStringField(1, uuid), encodeStringField(2, uuid)]);
+  return Buffer.concat([Buffer.from([0x01]), encodeVarint(identity.length), identity, body]);
+}
+
+export function buildCorrelationData(): Buffer {
+  const uuid = randomUuidV1Like();
+  return Buffer.concat([
+    encodeStringField(1, uuid),
+    encodeIntField(3, 0),
+    encodeIntField(4, Date.now()),
+  ]);
+}
+
+function randomUuidV1Like(): string {
+  // The broker requires a UUID string in field 1; the original client uses UUID1.
+  // A UUID4 is accepted by the protobuf field and is unique per request.
+  return require('node:crypto').randomUUID() as string;
+}
+
+/** Decode only fields whose semantics are documented by the upstream app schema. */
+export function decodeRobotBaseStatus(payload: Buffer): {
+  batteryLevel?: number; taskType?: number; paused?: boolean; idleStatus?: number;
+  taskSubStatus?: number; stationContactType?: number; mapId?: number;
+} {
+  const base = decodeFields(stripNarwalFrame(payload));
+  const taskBytes = fieldBytes(base, 3);
+  const task = taskBytes ? decodeFields(taskBytes) : [];
+  const battery = fieldFloat(base, 2);
+  return {
+    batteryLevel: battery !== undefined && Number.isFinite(battery) && battery >= 0 && battery <= 100 ? battery : undefined,
+    taskType: fieldInt(task, 1),
+    paused: fieldInt(task, 2) === undefined ? undefined : fieldInt(task, 2) === 1,
+    idleStatus: fieldInt(task, 3),
+    taskSubStatus: fieldInt(task, 4) ?? fieldInt(task, 5) ?? fieldInt(task, 6) ?? fieldInt(task, 7) ?? fieldInt(task, 8) ?? fieldInt(task, 9) ?? fieldInt(task, 10) ?? fieldInt(task, 11) ?? fieldInt(task, 12) ?? fieldInt(task, 13) ?? fieldInt(task, 14) ?? fieldInt(task, 15) ?? fieldInt(task, 16) ?? fieldInt(task, 17) ?? fieldInt(task, 18) ?? fieldInt(task, 19) ?? fieldInt(task, 20) ?? fieldInt(task, 21) ?? fieldInt(task, 22) ?? fieldInt(task, 23),
+    stationContactType: fieldInt(base, 11),
+    mapId: fieldInt(base, 30),
+  };
+}
+
+export function decodeMapInfo(payload: Buffer): { mapId?: number; roomIds: number[] } {
+  const response = decodeFields(stripNarwalFrame(payload));
+  const mapBytes = fieldBytes(response, 2);
+  if (!mapBytes) return { roomIds: [] };
+  const map = decodeFields(mapBytes);
+  const roomIds = map.filter((field) => field.number === 12 && field.wire === 2 && Buffer.isBuffer(field.value))
+    .map((field) => field.value as Buffer)
+    .map((room) => fieldInt(decodeFields(room), 1))
+    .filter((id): id is number => Number.isInteger(id) && id > 0);
+  return { mapId: fieldInt(map, 1), roomIds };
+}
