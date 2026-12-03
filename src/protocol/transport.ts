@@ -7,6 +7,7 @@ export interface NarwalTransport {
   start(device: NarwalDevice): Promise<void>;
   pause(device: NarwalDevice): Promise<void>;
   resume(device: NarwalDevice): Promise<void>;
+  stop(device: NarwalDevice): Promise<void>;
   returnToDock(device: NarwalDevice): Promise<void>;
   disconnect(): Promise<void>;
 }
