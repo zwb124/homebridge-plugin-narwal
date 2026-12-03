@@ -4,57 +4,86 @@ import type { NarwalConfig } from '../settings';
 import type { NarwalDevice, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
 import { NarwalCloudApi, NarwalCloudError } from './china-cloud-api';
-import { changedNestedFields, changedTopLevelFields, inspectCandidateValues, inspectNestedField, inspectPayload } from './payload-inspector';
+import {
+  buildCorrelationData, buildNarwalFrame, decodeFields, decodeMapInfo,
+  decodeRobotBaseStatus, encodeIntField, encodeMessageField, stripNarwalFrame,
+} from './narwal-proto';
 
-const READ_ONLY_TOPICS = [
+const PUSH_TOPICS = [
   'status/robot_base_status',
   'status/working_status',
-  'report/clean_report',
-  'report/explorer_report',
-  'report/maintain_floor_report',
-  'status/point_navi_plan_traj',
-  'status/time_line_status',
-  'status/streaming_info',
-  'status/streaming_active_event',
-  'status/download_status',
-  'upgrade/upgrade_status',
-  'general/topic',
-];
+  'map/display_map',
+  'status/upgrade_status',
+] as const;
+const COMMAND_TOPICS = [
+  'common/active_robot_publish',
+  'common/notify_app_event',
+  'status/get_device_base_status',
+  'map/get_map',
+  'clean/start_clean',
+  'task/pause',
+  'task/resume',
+  'task/force_end',
+  'supply/recall',
+] as const;
+const RESPONSE_TIMEOUT_MS = 12_000;
+
+interface PendingReply {
+  resolve: (payload: Buffer) => void;
+  reject: (error: Error) => void;
+  timeout: NodeJS.Timeout;
+}
+
+interface J4Status {
+  batteryLevel?: number;
+  taskType?: number;
+  paused?: boolean;
+  idleStatus?: number;
+  taskSubStatus?: number;
+  stationContactType?: number;
+  mapId?: number;
+}
+
+function activityOf(status: J4Status): VacuumState['activity'] {
+  if (status.paused || status.taskType === 28) return 'paused';
+  if (status.taskType === 10 || status.taskType === 8) return 'returning';
+  if ([2, 3, 4, 5, 6, 7, 9, 13, 16, 17, 21, 22, 23, 24].includes(status.taskType ?? -1)) return 'cleaning';
+  if ([14, 19, 20, 25, 26].includes(status.taskType ?? -1)) return 'docked';
+  if (status.taskType === 1) {
+    return status.stationContactType === 2 || status.stationContactType === 3
+      || status.idleStatus === 1 || status.idleStatus === 2 ? 'docked' : 'idle';
+  }
+  return 'unknown';
+}
 
 /**
- * Mainland-China cloud transport.
- * MQTT is currently read-only: command publishing and payload decoding are
- * intentionally disabled until the J4 payloads are verified on-device.
+ * Mainland-China Narwal cloud transport.
+ *
+ * MQTT framing, response correlation, state field definitions and command
+ * topics are adapted from nadavbau/narwal-integration (MIT). That project
+ * validates its schema against a Freo X Ultra, not this user's J4. The J4
+ * task/status fields correlate with the user's captured logs, but controls
+ * remain an opt-in test and are not sent during connect or state polling.
  */
 export class ChinaCloudTransport implements NarwalTransport {
   private readonly cloud: NarwalCloudApi;
   private client?: MqttClient;
   private connectedDevice?: NarwalDevice;
-  private receivedMessages = 0;
-  private readonly topicMessageCounts = new Map<string, number>();
-  private readonly inspectedTopics = new Set<string>();
-  private readonly previousPayloads = new Map<string, Buffer>();
-  private readonly previousCandidateValues = new Map<string, string>();
+  private readonly pending = new Map<string, PendingReply>();
+  private latestStatus: J4Status = {};
+  private latestWorkingStatus: Record<number, number> = {};
+  private mapInfo?: { mapId?: number; roomIds: number[] };
 
   constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
   }
 
-  async login(): Promise<void> {
-    await this.cloud.login();
-  }
-
-  async discoverDevices(): Promise<NarwalDevice[]> {
-    return this.cloud.devices();
-  }
-
-  async discoverBroker(): Promise<void> {
-    await this.cloud.discoverBroker();
-  }
+  async login(): Promise<void> { await this.cloud.login(); }
+  async discoverDevices(): Promise<NarwalDevice[]> { return this.cloud.devices(); }
+  async discoverBroker(): Promise<void> { await this.cloud.discoverBroker(); }
 
   async connect(device: NarwalDevice): Promise<void> {
     if (this.client) await this.disconnect();
-
     const credentials = await this.cloud.mqttCredentials();
     let endpoint: URL;
     try {
@@ -69,131 +98,172 @@ export class ChinaCloudTransport implements NarwalTransport {
 
     const client = await connectAsync(endpoint.toString(), {
       protocolVersion: 5,
-      // Narwal's app-style MQTT client ID is part of the broker's expected
-      // client identity format; use a fresh suffix for every connection.
       clientId: `app_${credentials.username}_${randomUUID()}`,
       clean: true,
-      keepalive: 15,
+      keepalive: 30,
       connectTimeout: 20_000,
       reconnectPeriod: 0,
       username: credentials.username,
       password: credentials.password,
-      properties: {
-        receiveMaximum: 128,
-        maximumPacketSize: 1_048_576,
-        userProperties: { startTimestamp: String(Date.now()) },
-      },
+      properties: { receiveMaximum: 128, maximumPacketSize: 1_048_576 },
     });
-
     this.client = client;
     this.connectedDevice = device;
-    this.receivedMessages = 0;
-    this.topicMessageCounts.clear();
-    this.inspectedTopics.clear();
-    this.previousPayloads.clear();
-    this.previousCandidateValues.clear();
-    client.on('error', () => {
-      this.log?.warn('Narwal MQTT reported a connection error; sensitive broker details were suppressed.');
-    });
-    client.on('message', (topic: string, payload: Buffer) => {
-      // Never log payload bytes or arbitrary decoded values: they may contain
-      // household map data, identifiers, or other private information.
-      this.receivedMessages += 1;
-      const prefix = `/${device.productId}/${device.id}/`;
-      const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
-      this.topicMessageCounts.set(shortTopic, (this.topicMessageCounts.get(shortTopic) ?? 0) + 1);
-
-      // Compare messages in memory. Only field numbers are emitted for general
-      // changes; a narrow allowlist below may emit bounded numeric candidates.
-      const previous = this.previousPayloads.get(shortTopic);
-      if (previous) {
-        const changed = changedTopLevelFields(previous, payload);
-        if (changed && changed.length > 0) {
-          this.log?.info(`Narwal MQTT payload fields changed (${shortTopic}): [${changed.join(',')}]. Unlisted values remain suppressed.`);
-        }
-        if (shortTopic === 'status/robot_base_status') {
-          const nestedChanged = changedNestedFields(previous, payload, 3);
-          if (nestedChanged && nestedChanged.length > 0) {
-            this.log?.info(`Narwal MQTT nested fields changed (robot_base_status field3): [${nestedChanged.join(',')}]. Child values are not included in this line.`);
-          }
-        }
-      }
-      this.previousPayloads.set(shortTopic, Buffer.from(payload));
-
-      // Emit one structural fingerprint per topic, including the nested task
-      // candidate's child layout. A layout is not proof of field semantics.
-      if (!this.inspectedTopics.has(shortTopic)) {
-        this.inspectedTopics.add(shortTopic);
-        const shape = inspectPayload(payload);
-        const fields = shape.protobufFields ? ` fields=[${shape.protobufFields}]` : '';
-        this.log?.info(`Narwal MQTT payload structure (${shortTopic}): format=${shape.format}, bytes=${shape.size}${fields}. Raw payload and unlisted values are suppressed.`);
-        if (shortTopic === 'status/robot_base_status') {
-          const nestedShape = inspectNestedField(payload, 3);
-          if (nestedShape) {
-            this.log?.info(`Narwal MQTT nested structure (robot_base_status field3): fields=[${nestedShape}]. Semantics are unverified.`);
-          }
-        }
-      }
-
-      // Numeric diagnostics are deliberately limited to documented candidate
-      // field numbers, bounded ranges, and these two J4 state topics only.
-      const candidateValues = inspectCandidateValues(shortTopic, payload);
-      if (candidateValues) {
-        const previousValues = this.previousCandidateValues.get(shortTopic);
-        if (candidateValues !== previousValues) {
-          this.log?.info(`Narwal MQTT candidate numeric values (${shortTopic}): ${candidateValues}. Candidate mapping is unverified; only allowlisted numeric values are shown.`);
-          this.previousCandidateValues.set(shortTopic, candidateValues);
-        }
-      }
-
-      if (this.receivedMessages % 50 === 0) {
-        this.log?.info(`Narwal MQTT diagnostic: received ${this.receivedMessages} messages across ${this.topicMessageCounts.size} topic(s); unlisted per-topic payload values remain suppressed.`);
-      }
-    });
+    this.latestStatus = {};
+    this.latestWorkingStatus = {};
+    this.mapInfo = undefined;
 
     const prefix = `/${device.productId}/${device.id}/`;
-    const subscriptions: Record<string, { qos: 0 }> = {};
-    for (const topic of READ_ONLY_TOPICS) subscriptions[prefix + topic] = { qos: 0 };
+    client.on('error', () => this.log?.warn('Narwal MQTT connection error; broker details suppressed.'));
+    client.on('message', (topic, payload, packet) => {
+      if (topic.endsWith('/response')) {
+        const correlation = packet.properties?.correlationData;
+        if (!correlation) return;
+        const key = Buffer.from(correlation).toString('hex');
+        const pending = this.pending.get(key);
+        if (!pending) return;
+        clearTimeout(pending.timeout);
+        this.pending.delete(key);
+        pending.resolve(Buffer.from(payload));
+        return;
+      }
+
+      const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : '';
+      try {
+        if (shortTopic === 'status/robot_base_status') {
+          this.latestStatus = decodeRobotBaseStatus(payload);
+          this.log?.info(`Narwal J4 state update: task=${this.latestStatus.taskType ?? 'unknown'}, paused=${this.latestStatus.paused ?? 'unknown'}, battery=${this.latestStatus.batteryLevel ?? 'unknown'}.`);
+        } else if (shortTopic === 'status/working_status') {
+          const fields = decodeFields(stripNarwalFrame(payload));
+          this.latestWorkingStatus = Object.fromEntries(fields
+            .filter((field) => field.wire === 0 && [3, 4, 6].includes(field.number))
+            .map((field) => [field.number, Number(field.value)]));
+        }
+      } catch {
+        this.log?.warn(`Narwal MQTT payload could not be decoded for ${shortTopic || 'unknown topic'}.`);
+      }
+    });
+
+    const topics = [
+      ...PUSH_TOPICS.map((topic) => ({ topic: prefix + topic, qos: 0 as const })),
+      ...COMMAND_TOPICS.map((topic) => ({ topic: prefix + topic + '/response', qos: 0 as const })),
+    ];
     try {
-      await new Promise<void>((resolve, reject) => {
-        client.subscribe(subscriptions, (error) => {
-          if (error) return reject(error);
-          resolve();
-        });
-      });
+      await client.subscribeAsync(topics);
     } catch {
       await this.disconnect();
-      throw new NarwalCloudError('Narwal MQTT connected, but one or more read-only state subscriptions were rejected.');
+      throw new NarwalCloudError('Narwal MQTT connected, but required status or command-response subscriptions were rejected.');
     }
+    this.log?.info('Narwal MQTT connected; subscribed to J4 status and command-response topics. No control commands were sent.');
   }
 
   async getState(_device: NarwalDevice): Promise<VacuumState> {
-    throw new NarwalCloudError('J4 MQTT messages are received, but Protobuf state decoding is not implemented yet.');
+    return {
+      online: Boolean(this.client?.connected),
+      batteryLevel: this.latestStatus.batteryLevel,
+      activity: activityOf(this.latestStatus),
+      charging: this.latestStatus.stationContactType === 3,
+    };
+  }
+
+  private async sendCommand(command: string, body: Buffer = Buffer.alloc(0)): Promise<Buffer> {
+    const client = this.client;
+    const device = this.connectedDevice;
+    if (!client?.connected || !device) throw new NarwalCloudError('Narwal MQTT is not connected.');
+    const topic = `/${device.productId}/${device.id}/${command}`;
+    const responseTopic = topic + '/response';
+    const correlation = buildCorrelationData();
+    const key = correlation.toString('hex');
+
+    const reply = new Promise<Buffer>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(key);
+        reject(new NarwalCloudError(`Narwal command timed out: ${command}`));
+      }, RESPONSE_TIMEOUT_MS);
+      this.pending.set(key, { resolve, reject, timeout });
+    });
+    try {
+      await client.publishAsync(topic, buildNarwalFrame((await this.cloud.mqttCredentials()).username, body), {
+        qos: 0,
+        properties: { responseTopic, correlationData: correlation },
+      });
+      const raw = await reply;
+      const response = decodeFields(stripNarwalFrame(raw));
+      const result = response.find((field) => field.number === 1 && field.wire === 0);
+      if (result && Number(result.value) !== 1) {
+        throw new NarwalCloudError(`Narwal rejected command ${command} (result ${Number(result.value)}).`);
+      }
+      return raw;
+    } catch (error) {
+      const pending = this.pending.get(key);
+      if (pending) {
+        clearTimeout(pending.timeout);
+        this.pending.delete(key);
+      }
+      if (error instanceof NarwalCloudError) throw error;
+      throw new NarwalCloudError(`Unable to send Narwal command: ${command}`);
+    }
   }
 
   async start(_device: NarwalDevice): Promise<void> {
-    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+    // The official app's start_clean request requires a map ID and room IDs.
+    // Fetch the map first; never guess IDs or send an incomplete clean task.
+    const mapResponse = await this.sendCommand('map/get_map');
+    this.mapInfo = decodeMapInfo(mapResponse);
+    if (!this.mapInfo.mapId || this.mapInfo.roomIds.length === 0) {
+      throw new NarwalCloudError('Narwal did not return a usable map/room list; start-clean was not sent.');
+    }
+
+    const cleanItems = this.mapInfo.roomIds.map((roomId, index) => {
+      const zone = Buffer.concat([encodeIntField(1, 1), encodeIntField(2, roomId)]);
+      const params = Buffer.concat([
+        encodeIntField(1, 4), // CLEAN_MODE_SWEEP_MOP_SYNC
+        encodeIntField(2, 2), // FAN_LEVEL_NORMAL
+        encodeIntField(4, 2), // MOP_HUMIDITY_NORMAL
+        encodeIntField(7, 1), // one synchronous sweep+mop pass
+      ]);
+      const item = Buffer.concat([
+        encodeMessageField(1, zone),
+        encodeMessageField(2, params),
+        encodeIntField(3, index + 1),
+      ]);
+      return encodeMessageField(2, item);
+    });
+    const task = Buffer.concat([
+      encodeIntField(1, this.mapInfo.mapId),
+      ...cleanItems,
+      encodeIntField(5, 4), // TASK_TYPE_GENERAL_SWEEP_MOP_SYNC
+    ]);
+    const request = encodeMessageField(1, task);
+    await this.sendCommand('clean/start_clean', request);
   }
 
   async pause(_device: NarwalDevice): Promise<void> {
-    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+    await this.sendCommand('task/pause');
   }
 
   async resume(_device: NarwalDevice): Promise<void> {
-    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+    await this.sendCommand('task/resume');
+  }
+
+  async stop(_device: NarwalDevice): Promise<void> {
+    await this.sendCommand('task/force_end');
   }
 
   async returnToDock(_device: NarwalDevice): Promise<void> {
-    throw new NarwalCloudError('Robot control is disabled until J4 command payloads are verified.');
+    await this.sendCommand('supply/recall');
   }
 
   async disconnect(): Promise<void> {
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout);
+      pending.reject(new NarwalCloudError('Narwal MQTT disconnected.'));
+    }
+    this.pending.clear();
     const client = this.client;
     this.client = undefined;
     this.connectedDevice = undefined;
-    if (client) {
-      await new Promise<void>((resolve) => client.end(true, {}, () => resolve()));
-    }
+    if (client) await new Promise<void>((resolve) => client.end(true, {}, () => resolve()));
     this.cloud.clearSession();
   }
 }
