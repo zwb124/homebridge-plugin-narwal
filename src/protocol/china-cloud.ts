@@ -97,8 +97,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       this.receivedMessages += 1;
       const prefix = `/${device.productId}/${device.id}/`;
       const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
-      const topicCount = (this.topicMessageCounts.get(shortTopic) ?? 0) + 1;
-      this.topicMessageCounts.set(shortTopic, topicCount);
+      this.topicMessageCounts.set(shortTopic, (this.topicMessageCounts.get(shortTopic) ?? 0) + 1);
 
       // Emit one structural fingerprint per topic, without exposing payload content.
       if (!this.inspectedTopics.has(shortTopic)) {
