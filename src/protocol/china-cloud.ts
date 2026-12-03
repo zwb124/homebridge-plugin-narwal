@@ -4,7 +4,7 @@ import type { NarwalConfig } from '../settings';
 import type { NarwalDevice, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
 import { NarwalCloudApi, NarwalCloudError } from './china-cloud-api';
-import { changedTopLevelFields, inspectPayload } from './payload-inspector';
+import { changedNestedFields, changedTopLevelFields, inspectCandidateValues, inspectNestedField, inspectPayload } from './payload-inspector';
 
 const READ_ONLY_TOPICS = [
   'status/robot_base_status',
@@ -34,6 +34,7 @@ export class ChinaCloudTransport implements NarwalTransport {
   private readonly topicMessageCounts = new Map<string, number>();
   private readonly inspectedTopics = new Set<string>();
   private readonly previousPayloads = new Map<string, Buffer>();
+  private readonly previousCandidateValues = new Map<string, string>();
 
   constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
@@ -90,6 +91,7 @@ export class ChinaCloudTransport implements NarwalTransport {
     this.topicMessageCounts.clear();
     this.inspectedTopics.clear();
     this.previousPayloads.clear();
+    this.previousCandidateValues.clear();
     client.on('error', () => {
       this.log?.warn('Narwal MQTT reported a connection error; sensitive broker details were suppressed.');
     });
@@ -101,23 +103,47 @@ export class ChinaCloudTransport implements NarwalTransport {
       const shortTopic = topic.startsWith(prefix) ? topic.slice(prefix.length) : 'unknown';
       this.topicMessageCounts.set(shortTopic, (this.topicMessageCounts.get(shortTopic) ?? 0) + 1);
 
-      // Compare messages in memory and report only changed field numbers.
-      // Never log field values, hashes, strings, or raw bytes.
+      // Compare messages in memory. Only field numbers are emitted for general
+      // changes; a narrow allowlist below may emit bounded numeric candidates.
       const previous = this.previousPayloads.get(shortTopic);
       if (previous) {
         const changed = changedTopLevelFields(previous, payload);
         if (changed && changed.length > 0) {
-          this.log?.info(`Narwal MQTT payload fields changed (${shortTopic}): [${changed.join(',')}]. Field values are suppressed.`);
+          this.log?.info(`Narwal MQTT payload fields changed (${shortTopic}): [${changed.join(',')}]. Unlisted values remain suppressed.`);
+        }
+        if (shortTopic === 'status/robot_base_status') {
+          const nestedChanged = changedNestedFields(previous, payload, 3);
+          if (nestedChanged && nestedChanged.length > 0) {
+            this.log?.info(`Narwal MQTT nested fields changed (robot_base_status field3): [${nestedChanged.join(',')}]. Child values are not included in this line.`);
+          }
         }
       }
       this.previousPayloads.set(shortTopic, Buffer.from(payload));
 
-      // Emit one structural fingerprint per topic, without exposing payload content.
+      // Emit one structural fingerprint per topic, including the nested task
+      // candidate's child layout. A layout is not proof of field semantics.
       if (!this.inspectedTopics.has(shortTopic)) {
         this.inspectedTopics.add(shortTopic);
         const shape = inspectPayload(payload);
         const fields = shape.protobufFields ? ` fields=[${shape.protobufFields}]` : '';
-        this.log?.info(`Narwal MQTT payload structure (${shortTopic}): format=${shape.format}, bytes=${shape.size}${fields}. Values and raw payload are suppressed.`);
+        this.log?.info(`Narwal MQTT payload structure (${shortTopic}): format=${shape.format}, bytes=${shape.size}${fields}. Raw payload and unlisted values are suppressed.`);
+        if (shortTopic === 'status/robot_base_status') {
+          const nestedShape = inspectNestedField(payload, 3);
+          if (nestedShape) {
+            this.log?.info(`Narwal MQTT nested structure (robot_base_status field3): fields=[${nestedShape}]. Semantics are unverified.`);
+          }
+        }
+      }
+
+      // Numeric diagnostics are deliberately limited to documented candidate
+      // field numbers, bounded ranges, and these two J4 state topics only.
+      const candidateValues = inspectCandidateValues(shortTopic, payload);
+      if (candidateValues) {
+        const previousValues = this.previousCandidateValues.get(shortTopic);
+        if (candidateValues !== previousValues) {
+          this.log?.info(`Narwal MQTT candidate numeric values (${shortTopic}): ${candidateValues}. Candidate mapping is unverified; only allowlisted numeric values are shown.`);
+          this.previousCandidateValues.set(shortTopic, candidateValues);
+        }
       }
 
       if (this.receivedMessages % 50 === 0) {
