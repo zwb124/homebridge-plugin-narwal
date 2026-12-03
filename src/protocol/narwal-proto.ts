@@ -165,11 +165,11 @@ export function decodeMapInfo(payload: Buffer): { mapId?: number; roomIds: numbe
   const roomIds = map.filter((field) => field.number === 12 && field.wire === 2 && Buffer.isBuffer(field.value))
     .map((field) => field.value as Buffer)
     .map((room) => fieldInt(decodeFields(room), 1))
-    .filter((id): id is number => Number.isInteger(id) && id > 0);
+    .filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
   const noGoRoomIds = map.filter((field) => field.number === 9 && field.wire === 2 && Buffer.isBuffer(field.value))
     .map((field) => decodeFields(field.value as Buffer))
     .filter((area) => fieldInt(area, 5) === 1 && [0, 3].includes(fieldInt(area, 2) ?? -1))
     .map((area) => fieldInt(area, 4))
-    .filter((id): id is number => Number.isInteger(id) && id > 0);
+    .filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
   return { mapId: fieldInt(map, 1), roomIds, noGoRoomIds };
 }
