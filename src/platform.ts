@@ -8,8 +8,7 @@ const DEFAULT_REFRESH_SECONDS = 15;
 
 export class NarwalPlatform implements DynamicPlatformPlugin {
   private readonly transport: ChinaCloudTransport;
-  private readonly cachedMatterAccessories = new Map<string, MatterAccessory>();
-  private readonly devices = new Map<string, NarwalDevice>();
+  private device?: NarwalDevice;
   private refreshTimer?: NodeJS.Timeout;
 
   constructor(private readonly log: Logging, private readonly config: PlatformConfig & NarwalConfig, private readonly api: API) {
@@ -35,8 +34,9 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
     // This plugin publishes Matter RVC accessories, not legacy HAP accessories.
   }
 
-  configureMatterAccessory(accessory: MatterAccessory): void {
-    this.cachedMatterAccessories.set(accessory.UUID, accessory);
+  configureMatterAccessory(_accessory: MatterAccessory): void {
+    // Matter accessories are rebuilt and registered on every launch so their
+    // command handlers are always restored.
   }
 
   private async discoverAccountDevices(): Promise<void> {
@@ -47,30 +47,29 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
         this.log.warn('Narwal cloud login succeeded, but no devices were returned for this account.');
         return;
       }
-
-      await this.transport.discoverBroker();
-      for (const device of devices) {
-        await this.transport.connect(device);
-        this.devices.set(device.id, device);
-        this.log.info(`Narwal MQTT connected and state subscriptions accepted for ${device.name}.`);
+      if (devices.length > 1) {
+        this.log.warn('This release currently controls one Narwal robot per platform instance; only the first discovered robot will be registered.');
       }
 
-      const accessories = devices.map((device) => createMatterVacuum(this.api, device, this.transport));
-      // Matter handlers are functions and are not restored from cache. Register
-      // every accessory on every launch, including cached UUIDs.
-      await this.api.matter!.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, accessories);
-      this.log.info(`Registered ${accessories.length} Narwal Matter RVC accessory(ies).`);
+      this.device = devices[0];
+      await this.transport.discoverBroker();
+      await this.transport.connect(this.device);
+      this.log.info(`Narwal MQTT connected and state subscriptions accepted for ${this.device.name}.`);
 
-      for (const device of devices) {
-        try {
-          await syncMatterVacuumState(this.api, device, this.transport);
-        } catch {
-          this.log.warn(`Initial Matter state sync is not ready for ${device.name}; waiting for the next refresh.`);
-        }
+      const accessory = createMatterVacuum(this.api, this.device, this.transport);
+      // Matter handlers are functions and are not restored from cache. Register
+      // the accessory on every launch, including when its UUID was cached.
+      await this.api.matter!.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+      this.log.info(`Registered Narwal Matter RVC accessory: ${this.device.name}.`);
+
+      try {
+        await syncMatterVacuumState(this.api, this.device, this.transport);
+      } catch {
+        this.log.warn('Initial Matter state sync is not ready; waiting for the next refresh.');
       }
 
       const refreshSeconds = Math.max(5, Math.min(300, this.config.refreshIntervalSeconds ?? DEFAULT_REFRESH_SECONDS));
-      this.refreshTimer = setInterval(() => { void this.refreshMatterStates(); }, refreshSeconds * 1000);
+      this.refreshTimer = setInterval(() => { void this.refreshMatterState(); }, refreshSeconds * 1000);
       this.log.info(`Narwal Matter state refresh interval: ${refreshSeconds}s.`);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown initialization error';
@@ -78,13 +77,12 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
     }
   }
 
-  private async refreshMatterStates(): Promise<void> {
-    for (const device of this.devices.values()) {
-      try {
-        await syncMatterVacuumState(this.api, device, this.transport);
-      } catch {
-        this.log.warn(`Matter state refresh failed for ${device.name}; the next refresh will retry.`);
-      }
+  private async refreshMatterState(): Promise<void> {
+    if (!this.device) return;
+    try {
+      await syncMatterVacuumState(this.api, this.device, this.transport);
+    } catch {
+      this.log.warn('Matter state refresh failed; the next refresh will retry.');
     }
   }
 }
