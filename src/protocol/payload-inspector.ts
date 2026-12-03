@@ -199,7 +199,7 @@ export function inspectCandidateValues(topic: string, payload: Buffer): string |
     value !== undefined && value <= maximum ? value.toString() : undefined;
 
   if (topic === 'status/working_status') {
-    for (const number of [8, 9]) {
+    for (const number of [2, 3, 5, 6]) {
       const field = fields.find((item) => item.number === number && item.wire === 0);
       const value = boundedInteger(field?.integer, 1_000_000n);
       if (value !== undefined) values.push(`working.field${number}?${value}`);
@@ -224,7 +224,7 @@ export function inspectCandidateValues(topic: string, payload: Buffer): string |
     const nested = fields.find((item) => item.number === 3 && item.wire === 2)?.data;
     const children = nested ? parseFields(nested) : undefined;
     if (children) {
-      for (const number of [1, 2]) {
+      for (const number of [1, 2, 3, 4, 10]) {
         const child = children.find((item) => item.number === number && item.wire === 0);
         const value = boundedInteger(child?.integer, 65_535n);
         if (value !== undefined) values.push(`base.field3.child${number}?${value}`);
