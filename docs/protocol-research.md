@@ -142,3 +142,17 @@
 3. 经用户确认后，逐项验证暂停、恢复、原地停止、回基站；最后单独测试启动清扫。
 4. 任一响应超时或返回失败码，都不得在 HomeKit 中乐观更新状态。
 5. 验证全部通过后再注册 Matter RVC；不发布 npm 版本，直到用户明确同意。
+
+
+### 默认清扫模式调整：先扫后拖
+
+2026-12-03 根据上游 `nadavbau/narwal-integration` 的 App Schema 重新核对枚举后，默认任务已由扫拖同步改为先扫后拖。此处以 Schema 数值为准：
+
+- `CleanParam.mode = 4`：`CLEAN_MODE_SWEEP_THEN_MOP`（先扫后拖）。
+- `CleanTask.taskType = 3`：`TASK_TYPE_GENERAL_SWEEP_THEN_MOP`。
+- `CleanParam.sweepTime` 是字段 5，设为 1 次。
+- `CleanParam.mopTime` 是字段 6，设为 1 次。
+- 不再发送字段 7 `sweepMopSyncTime`。
+- 普通吸力 `fanLevel=2`、普通拖布湿度 `mopHumidity=2` 保持不变。
+
+注意：`CleanMode` 与 `TaskType` 是两套不同枚举；不能把枚举数值互相套用。上游 Schema 对应关系为 `CleanMode.VACUUM_THEN_MOP=4`，`TaskType.TASK_TYPE_GENERAL_SWEEP_THEN_MOP=3`。J4 实机尚未执行该命令，必须在后续授权测试中确认实际执行顺序。
