@@ -51,7 +51,7 @@ function activityOf(status: J4Status): VacuumState['activity'] {
   if ([14, 19, 20, 25, 26].includes(status.taskType ?? -1)) return 'docked';
   if (status.taskType === 1) {
     return status.stationContactType === 2 || status.stationContactType === 3
-      || status.idleStatus === 1 || status.idleStatus === 2 ? 'docked' : 'idle';
+      || status.idleStatus === 1 || status.idleStatus === 6 ? 'docked' : 'idle';
   }
   return 'unknown';
 }
