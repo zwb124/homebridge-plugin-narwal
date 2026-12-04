@@ -3,19 +3,22 @@
   "pluginType": "platform",
   "singular": true,
   "headerDisplay": "Narwal Matter robot vacuum platform",
-  "footerDisplay": "Credentials may be stored in Homebridge config.json. Protect the file and backups. Login protocol is experimental.",
+  "footerDisplay": "Only your Narwal account mobile number and password are required. Advanced options can be adjusted later in config.json.",
   "schema": {
     "type": "object",
     "properties": {
-      "name": { "title": "Platform name", "type": "string", "default": "Narwal" },
-      "region": { "title": "Account region", "type": "string", "enum": ["cn"], "default": "cn" },
-      "phone": { "title": "Mobile number", "type": "string", "required": true },
-      "password": { "title": "Password", "type": "string", "format": "password", "required": true },
-      "areaCode": { "title": "Phone area code", "type": "string", "default": "86" },
-      "appVersion": { "title": "Narwal App version", "type": "string", "default": "2.11.80" },
-      "clientPlatform": { "title": "Mobile app platform", "type": "string", "enum": ["ios", "android"], "default": "ios" },
-      "apiBaseUrl": { "title": "China cloud API URL (advanced)", "type": "string", "default": "https://cn-app.narwaltech.com" },
-      "refreshIntervalSeconds": { "title": "Status refresh interval", "type": "integer", "minimum": 15, "maximum": 600, "default": 60 }
+      "phone": {
+        "title": "Mobile number",
+        "type": "string",
+        "required": true,
+        "placeholder": "Narwal account mobile number"
+      },
+      "password": {
+        "title": "Password",
+        "type": "string",
+        "format": "password",
+        "required": true
+      }
     },
     "required": ["phone", "password"]
   }
