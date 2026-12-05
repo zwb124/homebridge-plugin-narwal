@@ -44,6 +44,11 @@ interface J4Status {
   mapId?: number;
 }
 
+function isAtDock(status: J4Status): boolean {
+  return status.stationContactType === 2 || status.stationContactType === 3
+    || (status.taskType === 1 && (status.idleStatus === 1 || status.idleStatus === 6));
+}
+
 function activityOf(status: J4Status): VacuumState['activity'] {
   if (status.paused || status.taskType === 28) return 'paused';
   if (status.taskType === 10 || status.taskType === 8) return 'returning';
@@ -274,7 +279,21 @@ export class ChinaCloudTransport implements NarwalTransport {
   }
 
   async returnToDock(_device: NarwalDevice): Promise<void> {
-    await this.sendCommand('supply/recall');
+    try {
+      await this.sendCommand('supply/recall');
+    } catch (error) {
+      // The robot can report NOT_APPLICABLE when it is already physically at
+      // the station (for example, start -> pause -> recall before undocking).
+      // Only suppress that response when the live status independently
+      // confirms dock contact; all other recall failures remain visible.
+      if (error instanceof NarwalCloudError
+        && error.message.includes('supply/recall (result 2)')
+        && isAtDock(this.latestStatus)) {
+        this.log?.info('Narwal J4 is already at the dock; recall is complete and no additional command is needed.');
+        return;
+      }
+      throw error;
+    }
   }
 
   async disconnect(): Promise<void> {
