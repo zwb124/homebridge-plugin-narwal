@@ -1,5 +1,5 @@
 import type { API, Logging, MatterAccessory } from 'homebridge';
-import type { NarwalCleanMode, NarwalDevice, VacuumState } from './models';
+import type { NarwalCleanMode, NarwalDevice, NarwalMapInfo, VacuumState } from './models';
 import type { NarwalTransport } from './protocol/transport';
 
 const RUN_MODE_IDLE = 0;
@@ -65,7 +65,7 @@ function getOperationalState(state: VacuumState): number {
   return 0;
 }
 
-export function createMatterVacuum(api: API, device: NarwalDevice, transport: NarwalTransport, log: Logging): MatterAccessory {
+export function createMatterVacuum(api: API, device: NarwalDevice, transport: NarwalTransport, log: Logging, mapInfo?: NarwalMapInfo): MatterAccessory {
   const matter = api.matter;
   if (!matter) throw new Error('Homebridge Matter API is unavailable.');
 
@@ -99,6 +99,22 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
         operationalStateList: OPERATIONAL_STATES,
         operationalState: 66,
       },
+      ...(mapInfo && mapInfo.mapId && mapInfo.rooms.length > 0 ? {
+        serviceArea: {
+          supportedMaps: [{ mapId: mapInfo.mapId, name: mapInfo.mapName || 'Main map' }],
+          supportedAreas: mapInfo.rooms
+            .filter((room) => !mapInfo.noGoRoomIds.includes(room.id))
+            .map((room) => ({
+              areaId: room.id,
+              mapId: mapInfo.mapId!,
+              areaInfo: {
+                locationInfo: { locationName: room.name, floorNumber: null, areaType: null },
+                landmarkInfo: null,
+              },
+            })),
+          selectedAreas: [],
+        },
+      } : {}),
     },
     handlers: {
       rvcRunMode: {
@@ -149,6 +165,16 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
           log.info(`Matter clean mode set for ${device.name}: newMode=${newMode}; it will be used on the next clean start.`);
         },
       },
+      ...(mapInfo && mapInfo.mapId && mapInfo.rooms.length > 0 ? {
+        serviceArea: {
+          selectAreas: async ({ newAreas }) => {
+            transport.setSelectedAreas(device, newAreas);
+            log.info(newAreas.length > 0
+              ? `Matter room selection updated for ${device.name}: ${newAreas.join(', ')}.`
+              : `Matter room selection cleared for ${device.name}; the next clean will cover all available rooms.`);
+          },
+        },
+      } : {}),
       rvcOperationalState: {
         pause: async () => {
           log.info(`Matter pause requested for ${device.name}.`);
@@ -201,6 +227,10 @@ export async function syncMatterVacuumState(api: API, device: NarwalDevice, tran
   if (!matter) return;
 
   const uuid = matter.uuid.generate(device.id);
+  const serviceAreaState = await matter.getAccessoryState(uuid, matter.clusterNames.ServiceArea);
+  if (Array.isArray(serviceAreaState?.selectedAreas)) {
+    transport.setSelectedAreas(device, serviceAreaState.selectedAreas);
+  }
   const current = await transport.getState(device);
   const now = Date.now();
   const requestedStartAt = startingSince.get(device.id);
