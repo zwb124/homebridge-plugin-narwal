@@ -5,14 +5,16 @@ import type { NarwalTransport } from './protocol/transport';
 const RUN_MODE_IDLE = 0;
 const RUN_MODE_CLEANING = 1;
 
+// Matter only permits operationalStateLabel for manufacturer-specific
+// OperationalStateIDs (128-191). Standard states must omit the label.
 const OPERATIONAL_STATES = [
-  { operationalStateId: 0, operationalStateLabel: 'Stopped' },
-  { operationalStateId: 1, operationalStateLabel: 'Running' },
-  { operationalStateId: 2, operationalStateLabel: 'Paused' },
-  { operationalStateId: 3, operationalStateLabel: 'Error' },
-  { operationalStateId: 64, operationalStateLabel: 'Seeking charger' },
-  { operationalStateId: 65, operationalStateLabel: 'Charging' },
-  { operationalStateId: 66, operationalStateLabel: 'Docked' },
+  { operationalStateId: 0 },
+  { operationalStateId: 1 },
+  { operationalStateId: 2 },
+  { operationalStateId: 3 },
+  { operationalStateId: 64 },
+  { operationalStateId: 65 },
+  { operationalStateId: 66 },
 ];
 
 function getRunMode(activity: VacuumState['activity']): number {
