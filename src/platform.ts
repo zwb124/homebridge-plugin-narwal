@@ -56,7 +56,7 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
       await this.transport.connect(this.device);
       this.log.info(`Narwal MQTT connected and state subscriptions accepted for ${this.device.name}.`);
 
-      const accessory = createMatterVacuum(this.api, this.device, this.transport);
+      const accessory = createMatterVacuum(this.api, this.device, this.transport, this.log);
       // Matter handlers are functions and are not restored from cache. Register
       // the accessory on every launch, including when its UUID was cached.
       await this.api.matter!.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
