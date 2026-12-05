@@ -71,10 +71,11 @@ export class ChinaCloudTransport implements NarwalTransport {
   private connectedDevice?: NarwalDevice;
   private readonly pending = new Map<string, PendingReply>();
   private latestStatus: J4Status = {};
+  private lastLoggedStatus?: string;
   private latestWorkingStatus: Record<number, number> = {};
   private mapInfo?: { mapId?: number; roomIds: number[]; noGoRoomIds: number[] };
 
-  constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void }) {
+  constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void; debug(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
   }
 
@@ -110,6 +111,7 @@ export class ChinaCloudTransport implements NarwalTransport {
     this.client = client;
     this.connectedDevice = device;
     this.latestStatus = {};
+    this.lastLoggedStatus = undefined;
     this.latestWorkingStatus = {};
     this.mapInfo = undefined;
 
@@ -132,7 +134,12 @@ export class ChinaCloudTransport implements NarwalTransport {
       try {
         if (shortTopic === 'status/robot_base_status') {
           this.latestStatus = decodeRobotBaseStatus(payload);
-          this.log?.info(`Narwal J4 state update: task=${this.latestStatus.taskType ?? 'unknown'}, paused=${this.latestStatus.paused ?? 'unknown'}, idleStatus=${this.latestStatus.idleStatus ?? 'unknown'}, stationContact=${this.latestStatus.stationContactType ?? 'unknown'}, taskSubStatus=${this.latestStatus.taskSubStatus ?? 'unknown'}, battery=${this.latestStatus.batteryLevel ?? 'unknown'}.`);
+          const statusSnapshot = JSON.stringify(this.latestStatus);
+          this.log?.debug(`Narwal J4 detailed state: ${statusSnapshot}`);
+          if (statusSnapshot !== this.lastLoggedStatus) {
+            this.lastLoggedStatus = statusSnapshot;
+            this.log?.info(`Narwal J4 status changed: activity=${activityOf(this.latestStatus)}, battery=${this.latestStatus.batteryLevel ?? 'unknown'}%.`);
+          }
         } else if (shortTopic === 'status/working_status') {
           const fields = decodeFields(stripNarwalFrame(payload));
           const workingValues: Record<number, number> = {};
