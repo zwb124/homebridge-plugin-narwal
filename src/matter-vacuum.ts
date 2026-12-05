@@ -16,7 +16,7 @@ const CLEAN_MODES = [
   { label: 'Vacuum', mode: CLEAN_MODE_VACUUM, modeTags: [{ value: 16385 }] },
   { label: 'Mop', mode: CLEAN_MODE_MOP, modeTags: [{ value: 16386 }] },
   { label: 'Vacuum & Mop', mode: CLEAN_MODE_VACUUM_AND_MOP, modeTags: [{ value: 16385 }, { value: 16386 }] },
-  { label: 'Vacuum Then Mop', mode: CLEAN_MODE_VACUUM_THEN_MOP, modeTags: [{ value: 16387 }] },
+  { label: 'Deep Clean', mode: CLEAN_MODE_VACUUM_THEN_MOP, modeTags: [{ value: 16384 }, { value: 16385 }, { value: 16386 }] },
 ];
 
 function getNarwalCleanMode(mode: number): NarwalCleanMode {
