@@ -286,7 +286,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       return encodeMessageField(2, item);
     });
     const task = Buffer.concat([
-      encodeIntField(1, this.mapInfo.mapId),
+      encodeIntField(1, mapInfo.mapId!),
       ...cleanItems,
       encodeIntField(5, selected.taskType), // Narwal TaskType enum
     ]);
