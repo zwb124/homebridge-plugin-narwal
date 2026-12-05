@@ -1,9 +1,33 @@
 import type { API, Logging, MatterAccessory } from 'homebridge';
-import type { NarwalDevice, VacuumState } from './models';
+import type { NarwalCleanMode, NarwalDevice, VacuumState } from './models';
 import type { NarwalTransport } from './protocol/transport';
 
 const RUN_MODE_IDLE = 0;
 const RUN_MODE_CLEANING = 1;
+
+const CLEAN_MODE_VACUUM = 0;
+const CLEAN_MODE_MOP = 1;
+const CLEAN_MODE_VACUUM_AND_MOP = 2;
+const CLEAN_MODE_VACUUM_THEN_MOP = 3;
+const DEFAULT_CLEAN_MODE = CLEAN_MODE_VACUUM_THEN_MOP;
+const selectedCleanModes = new Map<string, number>();
+
+const CLEAN_MODES = [
+  { label: 'Vacuum', mode: CLEAN_MODE_VACUUM, modeTags: [{ value: 16385 }] },
+  { label: 'Mop', mode: CLEAN_MODE_MOP, modeTags: [{ value: 16386 }] },
+  { label: 'Vacuum & Mop', mode: CLEAN_MODE_VACUUM_AND_MOP, modeTags: [{ value: 16385 }, { value: 16386 }] },
+  { label: 'Vacuum Then Mop', mode: CLEAN_MODE_VACUUM_THEN_MOP, modeTags: [{ value: 16387 }] },
+];
+
+function getNarwalCleanMode(mode: number): NarwalCleanMode {
+  switch (mode) {
+    case CLEAN_MODE_VACUUM: return 'vacuum';
+    case CLEAN_MODE_MOP: return 'mop';
+    case CLEAN_MODE_VACUUM_AND_MOP: return 'vacuumAndMop';
+    case CLEAN_MODE_VACUUM_THEN_MOP: return 'vacuumThenMop';
+    default: throw new Error(`Unsupported clean mode: ${mode}.`);
+  }
+}
 
 // A successful goHome command is authoritative intent while the robot's
 // cloud status catches up. Clear it when the robot reports docked/idle.
@@ -65,6 +89,7 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
         batReplaceability: 1,
       },
       rvcRunMode: { supportedModes: modes, currentMode: RUN_MODE_IDLE },
+      rvcCleanMode: { supportedModes: CLEAN_MODES, currentMode: DEFAULT_CLEAN_MODE },
       rvcOperationalState: {
         operationalStateList: OPERATIONAL_STATES,
         operationalState: 66,
@@ -76,8 +101,9 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
           log.info(`Matter changeToMode requested for ${device.name}: newMode=${newMode}.`);
           try {
             if (newMode === RUN_MODE_CLEANING) {
-              log.info(`Matter changeToMode dispatching START for ${device.name}.`);
-              await transport.start(device);
+              const cleanMode = selectedCleanModes.get(device.id) ?? DEFAULT_CLEAN_MODE;
+              log.info(`Matter changeToMode dispatching START for ${device.name} with cleanMode=${cleanMode}.`);
+              await transport.start(device, getNarwalCleanMode(cleanMode));
               log.info(`Matter START command completed for ${device.name}.`);
               return;
             }
@@ -94,6 +120,17 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
             log.error(`Matter changeToMode failed for ${device.name} (newMode=${newMode}): ${detail}`);
             throw error;
           }
+        },
+      },
+      rvcCleanMode: {
+        changeToMode: async ({ newMode }) => {
+          log.info(`Matter clean mode requested for ${device.name}: newMode=${newMode}.`);
+          if (!CLEAN_MODES.some((mode) => mode.mode === newMode)) {
+            throw new Error(`Unsupported clean mode for this device: ${newMode}.`);
+          }
+          selectedCleanModes.set(device.id, newMode);
+          await matter.updateAccessoryState(uuid, matter.clusterNames.RvcCleanMode, { currentMode: newMode });
+          log.info(`Matter clean mode set for ${device.name}: newMode=${newMode}; it will be used on the next clean start.`);
         },
       },
       rvcOperationalState: {
@@ -161,6 +198,9 @@ export async function syncMatterVacuumState(api: API, device: NarwalDevice, tran
     }),
     matter.updateAccessoryState(uuid, matter.clusterNames.RvcRunMode, {
       currentMode: getRunMode(displayedState.activity),
+    }),
+    matter.updateAccessoryState(uuid, matter.clusterNames.RvcCleanMode, {
+      currentMode: selectedCleanModes.get(device.id) ?? DEFAULT_CLEAN_MODE,
     }),
     ...(typeof current.batteryLevel === 'number'
       ? [matter.updateAccessoryState(uuid, matter.clusterNames.PowerSource, {
