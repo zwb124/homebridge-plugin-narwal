@@ -1,6 +1,6 @@
 import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, PlatformConfig } from 'homebridge';
 import { PLUGIN_NAME, PLATFORM_NAME, type NarwalConfig } from './settings';
-import type { NarwalDevice } from './models';
+import type { NarwalDevice, NarwalMapInfo } from './models';
 import { ChinaCloudTransport } from './protocol/china-cloud';
 import { createMatterVacuum, syncMatterVacuumState } from './matter-vacuum';
 
@@ -56,7 +56,7 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
       await this.transport.connect(this.device);
       this.log.info(`Narwal MQTT connected and state subscriptions accepted for ${this.device.name}.`);
 
-      let mapInfo;
+      let mapInfo: NarwalMapInfo | undefined;
       try {
         mapInfo = await this.transport.getMapInfo(this.device);
         if (mapInfo.mapId && mapInfo.rooms.length > 0) {
