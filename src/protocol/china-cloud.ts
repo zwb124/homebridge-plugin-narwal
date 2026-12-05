@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { connectAsync, type MqttClient } from 'mqtt';
 import type { NarwalConfig } from '../settings';
-import type { NarwalDevice, VacuumState } from '../models';
+import type { NarwalCleanMode, NarwalDevice, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
 import { NarwalCloudApi, NarwalCloudError } from './china-cloud-api';
 import {
@@ -215,7 +215,7 @@ export class ChinaCloudTransport implements NarwalTransport {
     }
   }
 
-  async start(_device: NarwalDevice): Promise<void> {
+  async start(_device: NarwalDevice, selectedMode: NarwalCleanMode = 'vacuumThenMop'): Promise<void> {
     // The official app's start_clean request requires a map ID and room IDs.
     // Fetch the map first; never guess IDs or send an incomplete clean task.
     const mapResponse = await this.sendCommand('map/get_map');
@@ -228,10 +228,17 @@ export class ChinaCloudTransport implements NarwalTransport {
     if (allowedRoomIds.length === 0) {
       throw new NarwalCloudError('All rooms on the map are marked as no-go; start-clean was not sent.');
     }
+    const modeParameters: Record<NarwalCleanMode, { cleanMode: number; taskType: number }> = {
+      vacuum: { cleanMode: 2, taskType: 1 },
+      mop: { cleanMode: 3, taskType: 2 },
+      vacuumAndMop: { cleanMode: 4, taskType: 4 },
+      vacuumThenMop: { cleanMode: 5, taskType: 3 },
+    };
+    const selected = modeParameters[selectedMode];
     const cleanItems = allowedRoomIds.map((roomId, index) => {
       const zone = Buffer.concat([encodeIntField(1, 1), encodeIntField(2, roomId)]);
       const params = Buffer.concat([
-        encodeIntField(1, 5), // CLEAN_MODE_SWEEP_THEN_MOP (5 in the app's CleanMode enum)
+        encodeIntField(1, selected.cleanMode), // Narwal CleanMode enum
         encodeIntField(2, 2), // FAN_LEVEL_NORMAL
         encodeIntField(4, 2), // MOP_HUMIDITY_NORMAL
         encodeIntField(5, 1), // one vacuum pass (sweepTime)
@@ -247,9 +254,10 @@ export class ChinaCloudTransport implements NarwalTransport {
     const task = Buffer.concat([
       encodeIntField(1, this.mapInfo.mapId),
       ...cleanItems,
-      encodeIntField(5, 3), // TASK_TYPE_GENERAL_SWEEP_THEN_MOP
+      encodeIntField(5, selected.taskType), // Narwal TaskType enum
     ]);
     const request = encodeMessageField(1, task);
+    this.log?.info(`Starting Narwal clean task with mode=${selectedMode} across ${allowedRoomIds.length} room(s).`);
     await this.sendCommand('clean/start_clean', request);
   }
 
