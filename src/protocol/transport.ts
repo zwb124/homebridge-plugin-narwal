@@ -1,9 +1,11 @@
-import type { NarwalCleanMode, NarwalDevice, VacuumState } from '../models';
+import type { NarwalCleanMode, NarwalDevice, NarwalMapInfo, VacuumState } from '../models';
 export interface NarwalTransport {
   login(): Promise<void>;
   discoverDevices(): Promise<NarwalDevice[]>;
   connect(device: NarwalDevice): Promise<void>;
   getState(device: NarwalDevice): Promise<VacuumState>;
+  getMapInfo(device: NarwalDevice): Promise<NarwalMapInfo>;
+  setSelectedAreas(device: NarwalDevice, areaIds: number[]): void;
   start(device: NarwalDevice, mode?: NarwalCleanMode): Promise<void>;
   pause(device: NarwalDevice): Promise<void>;
   resume(device: NarwalDevice): Promise<void>;
