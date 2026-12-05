@@ -16,6 +16,7 @@ const PUSH_TOPICS = [
   'status/upgrade_status',
 ] as const;
 const COMMAND_TOPICS = [
+  'common/yell',
   'common/active_robot_publish',
   'common/notify_app_event',
   'status/get_device_base_status',
@@ -291,6 +292,12 @@ export class ChinaCloudTransport implements NarwalTransport {
     const request = encodeMessageField(1, task);
     this.log?.info(`Starting Narwal clean task with mode=${selectedMode} across ${targetRoomIds.length} selected room(s).`);
     await this.sendCommand('clean/start_clean', request);
+  }
+
+  async locate(_device: NarwalDevice): Promise<void> {
+    // The documented Narwal locate command has an empty protobuf body.
+    // Its correlated MQTT response confirms acceptance by the cloud/device.
+    await this.sendCommand('common/yell');
   }
 
   async pause(_device: NarwalDevice): Promise<void> {

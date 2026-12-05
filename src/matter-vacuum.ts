@@ -117,6 +117,19 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
       } : {}),
     },
     handlers: {
+      identify: {
+        identify: async () => {
+          log.info(`Matter identify requested for ${device.name}; triggering Narwal locate sound.`);
+          try {
+            await transport.locate(device);
+            log.info(`Narwal locate sound command completed for ${device.name}.`);
+          } catch (error) {
+            const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+            log.error(`Narwal locate sound command failed for ${device.name}: ${detail}`);
+            throw error;
+          }
+        },
+      },
       rvcRunMode: {
         changeToMode: async ({ newMode }) => {
           log.info(`Matter changeToMode requested for ${device.name}: newMode=${newMode}.`);

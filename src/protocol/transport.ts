@@ -7,6 +7,7 @@ export interface NarwalTransport {
   getMapInfo(device: NarwalDevice): Promise<NarwalMapInfo>;
   setSelectedAreas(device: NarwalDevice, areaIds: number[]): void;
   start(device: NarwalDevice, mode?: NarwalCleanMode): Promise<void>;
+  locate(device: NarwalDevice): Promise<void>;
   pause(device: NarwalDevice): Promise<void>;
   resume(device: NarwalDevice): Promise<void>;
   stop(device: NarwalDevice): Promise<void>;
