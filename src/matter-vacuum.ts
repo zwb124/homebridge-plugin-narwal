@@ -5,6 +5,12 @@ import type { NarwalTransport } from './protocol/transport';
 const RUN_MODE_IDLE = 0;
 const RUN_MODE_CLEANING = 1;
 
+// A successful goHome command is authoritative intent while the robot's
+// cloud status catches up. Clear it when the robot reports docked/idle.
+const RETURNING_INTENT_TIMEOUT_MS = 10 * 60 * 1000;
+const returningSince = new Map<string, number>();
+
+
 // Matter only permits operationalStateLabel for manufacturer-specific
 // OperationalStateIDs (128-191). Standard states must omit the label.
 const OPERATIONAL_STATES = [
@@ -117,7 +123,9 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
           log.info(`Matter goHome requested for ${device.name}.`);
           try {
             await transport.returnToDock(device);
-            log.info(`Matter goHome command completed for ${device.name}.`);
+            returningSince.set(device.id, Date.now());
+            log.info(`Matter goHome command completed for ${device.name}; showing Returning until dock status is reported.`);
+            await syncMatterVacuumState(api, device, transport);
           } catch (error) {
             const detail = error instanceof Error ? error.stack ?? error.message : String(error);
             log.error(`Matter goHome command failed for ${device.name}: ${detail}`);
@@ -135,13 +143,24 @@ export async function syncMatterVacuumState(api: API, device: NarwalDevice, tran
 
   const uuid = matter.uuid.generate(device.id);
   const current = await transport.getState(device);
+  const requestedReturnAt = returningSince.get(device.id);
+  const returnIntentActive = requestedReturnAt !== undefined
+    && Date.now() - requestedReturnAt < RETURNING_INTENT_TIMEOUT_MS;
+  if (current.activity === 'docked' || current.activity === 'idle'
+    || (requestedReturnAt !== undefined && !returnIntentActive)) {
+    returningSince.delete(device.id);
+  }
+  const displayedActivity = returnIntentActive && current.activity !== 'docked' && current.activity !== 'idle'
+    ? 'returning'
+    : current.activity;
+  const displayedState: VacuumState = { ...current, activity: displayedActivity };
 
   await Promise.all([
     matter.updateAccessoryState(uuid, matter.clusterNames.RvcOperationalState, {
-      operationalState: getOperationalState(current),
+      operationalState: getOperationalState(displayedState),
     }),
     matter.updateAccessoryState(uuid, matter.clusterNames.RvcRunMode, {
-      currentMode: getRunMode(current.activity),
+      currentMode: getRunMode(displayedState.activity),
     }),
     ...(typeof current.batteryLevel === 'number'
       ? [matter.updateAccessoryState(uuid, matter.clusterNames.PowerSource, {
