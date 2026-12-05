@@ -11,4 +11,8 @@ export interface NarwalConfig {
   clientPlatform?: 'ios' | 'android';
   apiBaseUrl?: string;
   refreshIntervalSeconds?: number;
+  /** Suction level: 1=quiet, 2=normal, 3=strong, 4=deep, 5=super. */
+  fanLevel?: number;
+  /** Mop humidity: 1=dry, 2=normal, 3=wet. */
+  mopHumidity?: number;
 }

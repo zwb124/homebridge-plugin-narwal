@@ -1,6 +1,6 @@
 {
   "name": "homebridge-plugin-narwal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Matter-first Homebridge platform for Narwal robot vacuums",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

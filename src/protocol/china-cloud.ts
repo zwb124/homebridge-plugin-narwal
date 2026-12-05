@@ -82,7 +82,7 @@ export class ChinaCloudTransport implements NarwalTransport {
   private mapInfo?: NarwalMapInfo;
   private selectedRoomIds?: number[];
 
-  constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void; debug(message: string): void }) {
+  constructor(private readonly config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void; debug(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
   }
 
@@ -242,6 +242,15 @@ export class ChinaCloudTransport implements NarwalTransport {
   }
 
   async start(_device: NarwalDevice, selectedMode: NarwalCleanMode = 'vacuumThenMop'): Promise<void> {
+    const fanLevel = this.config.fanLevel ?? 2;
+    if (!Number.isInteger(fanLevel) || fanLevel < 1 || fanLevel > 5) {
+      throw new NarwalCloudError('Invalid fanLevel in Homebridge config; use an integer from 1 to 5.');
+    }
+    const mopHumidity = this.config.mopHumidity ?? 2;
+    if (!Number.isInteger(mopHumidity) || mopHumidity < 1 || mopHumidity > 3) {
+      throw new NarwalCloudError('Invalid mopHumidity in Homebridge config; use an integer from 1 to 3.');
+    }
+
     // The official app's start_clean request requires a map ID and room IDs.
     // Fetch the map first; never guess IDs or send an incomplete clean task.
     const mapInfo = await this.getMapInfo(_device);
@@ -272,8 +281,8 @@ export class ChinaCloudTransport implements NarwalTransport {
       const zone = Buffer.concat([encodeIntField(1, 1), encodeIntField(2, roomId)]);
       const params = Buffer.concat([
         encodeIntField(1, selected.cleanMode), // Narwal CleanMode enum
-        encodeIntField(2, 2), // FAN_LEVEL_NORMAL
-        encodeIntField(4, 2), // MOP_HUMIDITY_NORMAL
+        encodeIntField(2, fanLevel), // configured FAN_LEVEL
+        encodeIntField(4, mopHumidity), // configured MOP_HUMIDITY
         encodeIntField(5, 1), // one vacuum pass (sweepTime)
         encodeIntField(6, 1), // one mop pass (mopTime)
       ]);
@@ -290,7 +299,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       encodeIntField(5, selected.taskType), // Narwal TaskType enum
     ]);
     const request = encodeMessageField(1, task);
-    this.log?.info(`Starting Narwal clean task with mode=${selectedMode} across ${targetRoomIds.length} selected room(s).`);
+    this.log?.info(`Starting Narwal clean task with mode=${selectedMode}, fanLevel=${fanLevel}, mopHumidity=${mopHumidity} across ${targetRoomIds.length} selected room(s).`);
     await this.sendCommand('clean/start_clean', request);
   }
 
