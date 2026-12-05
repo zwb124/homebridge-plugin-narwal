@@ -191,16 +191,10 @@ export class ChinaCloudTransport implements NarwalTransport {
   }
 
   setSelectedAreas(_device: NarwalDevice, areaIds: number[]): void {
-    const map = this.mapInfo;
-    if (!map) throw new NarwalCloudError('Narwal map is not loaded; room selection is unavailable.');
-    const available = new Set(map.rooms
-      .map((room) => room.id)
-      .filter((id) => !map.noGoRoomIds.includes(id)));
+    // Homebridge's Matter Service Area server validates incoming IDs against
+    // supportedAreas. Keep the persisted selection here; start() validates it
+    // again against the freshly fetched cloud map before sending any task.
     const unique = [...new Set(areaIds)];
-    const unknown = unique.filter((id) => !available.has(id));
-    if (unknown.length > 0) {
-      throw new NarwalCloudError(`Unsupported Narwal room ID(s): ${unknown.join(', ')}.`);
-    }
     this.selectedRoomIds = unique;
     this.log?.info(unique.length > 0
       ? `Narwal room selection updated: ${unique.join(', ')}.`
