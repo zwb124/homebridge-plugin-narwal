@@ -132,7 +132,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       try {
         if (shortTopic === 'status/robot_base_status') {
           this.latestStatus = decodeRobotBaseStatus(payload);
-          this.log?.info(`Narwal J4 state update: task=${this.latestStatus.taskType ?? 'unknown'}, paused=${this.latestStatus.paused ?? 'unknown'}, battery=${this.latestStatus.batteryLevel ?? 'unknown'}.`);
+          this.log?.info(`Narwal J4 state update: task=${this.latestStatus.taskType ?? 'unknown'}, paused=${this.latestStatus.paused ?? 'unknown'}, idleStatus=${this.latestStatus.idleStatus ?? 'unknown'}, stationContact=${this.latestStatus.stationContactType ?? 'unknown'}, taskSubStatus=${this.latestStatus.taskSubStatus ?? 'unknown'}, battery=${this.latestStatus.batteryLevel ?? 'unknown'}.`);
         } else if (shortTopic === 'status/working_status') {
           const fields = decodeFields(stripNarwalFrame(payload));
           const workingValues: Record<number, number> = {};
