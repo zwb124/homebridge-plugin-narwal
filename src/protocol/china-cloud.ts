@@ -258,6 +258,10 @@ export class ChinaCloudTransport implements NarwalTransport {
       .map((room) => room.id)
       .filter((roomId) => !mapInfo.noGoRoomIds.includes(roomId));
     const requestedRoomIds = this.selectedRoomIds ?? [];
+    const unavailableRoomIds = requestedRoomIds.filter((roomId) => !allowedRoomIds.includes(roomId));
+    if (unavailableRoomIds.length > 0) {
+      throw new NarwalCloudError(`Selected room(s) are no longer available on the current map: ${unavailableRoomIds.join(', ')}.`);
+    }
     const targetRoomIds = requestedRoomIds.length > 0 ? requestedRoomIds : allowedRoomIds;
     if (targetRoomIds.length === 0) {
       throw new NarwalCloudError('All rooms on the map are marked as no-go; start-clean was not sent.');
