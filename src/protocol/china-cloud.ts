@@ -224,7 +224,7 @@ export class ChinaCloudTransport implements NarwalTransport {
     const cleanItems = allowedRoomIds.map((roomId, index) => {
       const zone = Buffer.concat([encodeIntField(1, 1), encodeIntField(2, roomId)]);
       const params = Buffer.concat([
-        encodeIntField(1, 4), // CLEAN_MODE_SWEEP_THEN_MOP
+        encodeIntField(1, 5), // CLEAN_MODE_SWEEP_THEN_MOP (5 in the app's CleanMode enum)
         encodeIntField(2, 2), // FAN_LEVEL_NORMAL
         encodeIntField(4, 2), // MOP_HUMIDITY_NORMAL
         encodeIntField(5, 1), // one vacuum pass (sweepTime)
