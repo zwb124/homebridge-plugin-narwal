@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { connectAsync, type MqttClient } from 'mqtt';
 import type { NarwalConfig } from '../settings';
-import type { NarwalCleanMode, NarwalDevice, VacuumState } from '../models';
+import type { NarwalCleanMode, NarwalDevice, NarwalMapInfo, VacuumState } from '../models';
 import type { NarwalTransport } from './transport';
 import { NarwalCloudApi, NarwalCloudError } from './china-cloud-api';
 import {
@@ -78,7 +78,8 @@ export class ChinaCloudTransport implements NarwalTransport {
   private latestStatus: J4Status = {};
   private lastLoggedStatus?: string;
   private latestWorkingStatus: Record<number, number> = {};
-  private mapInfo?: { mapId?: number; roomIds: number[]; noGoRoomIds: number[] };
+  private mapInfo?: NarwalMapInfo;
+  private selectedRoomIds?: number[];
 
   constructor(config: NarwalConfig, private readonly log?: { info(message: string): void; warn(message: string): void; debug(message: string): void }) {
     this.cloud = new NarwalCloudApi(config);
@@ -119,6 +120,7 @@ export class ChinaCloudTransport implements NarwalTransport {
     this.lastLoggedStatus = undefined;
     this.latestWorkingStatus = {};
     this.mapInfo = undefined;
+    this.selectedRoomIds = undefined;
 
     const prefix = `/${device.productId}/${device.id}/`;
     client.on('error', () => this.log?.warn('Narwal MQTT connection error; broker details suppressed.'));
@@ -181,6 +183,30 @@ export class ChinaCloudTransport implements NarwalTransport {
     };
   }
 
+  async getMapInfo(_device: NarwalDevice): Promise<NarwalMapInfo> {
+    const mapResponse = await this.sendCommand('map/get_map');
+    const decoded = decodeMapInfo(mapResponse);
+    this.mapInfo = decoded;
+    return decoded;
+  }
+
+  setSelectedAreas(_device: NarwalDevice, areaIds: number[]): void {
+    const map = this.mapInfo;
+    if (!map) throw new NarwalCloudError('Narwal map is not loaded; room selection is unavailable.');
+    const available = new Set(map.rooms
+      .map((room) => room.id)
+      .filter((id) => !map.noGoRoomIds.includes(id)));
+    const unique = [...new Set(areaIds)];
+    const unknown = unique.filter((id) => !available.has(id));
+    if (unknown.length > 0) {
+      throw new NarwalCloudError(`Unsupported Narwal room ID(s): ${unknown.join(', ')}.`);
+    }
+    this.selectedRoomIds = unique;
+    this.log?.info(unique.length > 0
+      ? `Narwal room selection updated: ${unique.join(', ')}.`
+      : 'Narwal room selection cleared; the next clean will cover all available rooms.');
+  }
+
   private async sendCommand(command: string, body: Buffer = Buffer.alloc(0)): Promise<Buffer> {
     const client = this.client;
     const device = this.connectedDevice;
@@ -223,14 +249,17 @@ export class ChinaCloudTransport implements NarwalTransport {
   async start(_device: NarwalDevice, selectedMode: NarwalCleanMode = 'vacuumThenMop'): Promise<void> {
     // The official app's start_clean request requires a map ID and room IDs.
     // Fetch the map first; never guess IDs or send an incomplete clean task.
-    const mapResponse = await this.sendCommand('map/get_map');
-    this.mapInfo = decodeMapInfo(mapResponse);
-    if (!this.mapInfo.mapId || this.mapInfo.roomIds.length === 0) {
+    const mapInfo = await this.getMapInfo(_device);
+    if (!mapInfo.mapId || mapInfo.rooms.length === 0) {
       throw new NarwalCloudError('Narwal did not return a usable map/room list; start-clean was not sent.');
     }
 
-    const allowedRoomIds = this.mapInfo.roomIds.filter((roomId) => !this.mapInfo?.noGoRoomIds.includes(roomId));
-    if (allowedRoomIds.length === 0) {
+    const allowedRoomIds = mapInfo.rooms
+      .map((room) => room.id)
+      .filter((roomId) => !mapInfo.noGoRoomIds.includes(roomId));
+    const requestedRoomIds = this.selectedRoomIds ?? [];
+    const targetRoomIds = requestedRoomIds.length > 0 ? requestedRoomIds : allowedRoomIds;
+    if (targetRoomIds.length === 0) {
       throw new NarwalCloudError('All rooms on the map are marked as no-go; start-clean was not sent.');
     }
     const modeParameters: Record<NarwalCleanMode, { cleanMode: number; taskType: number }> = {
@@ -240,7 +269,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       vacuumThenMop: { cleanMode: 5, taskType: 3 },
     };
     const selected = modeParameters[selectedMode];
-    const cleanItems = allowedRoomIds.map((roomId, index) => {
+    const cleanItems = targetRoomIds.map((roomId, index) => {
       const zone = Buffer.concat([encodeIntField(1, 1), encodeIntField(2, roomId)]);
       const params = Buffer.concat([
         encodeIntField(1, selected.cleanMode), // Narwal CleanMode enum
@@ -262,7 +291,7 @@ export class ChinaCloudTransport implements NarwalTransport {
       encodeIntField(5, selected.taskType), // Narwal TaskType enum
     ]);
     const request = encodeMessageField(1, task);
-    this.log?.info(`Starting Narwal clean task with mode=${selectedMode} across ${allowedRoomIds.length} room(s).`);
+    this.log?.info(`Starting Narwal clean task with mode=${selectedMode} across ${targetRoomIds.length} selected room(s).`);
     await this.sendCommand('clean/start_clean', request);
   }
 
