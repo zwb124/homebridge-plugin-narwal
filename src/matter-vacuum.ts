@@ -1,4 +1,4 @@
-import type { API, MatterAccessory } from 'homebridge';
+import type { API, Logging, MatterAccessory } from 'homebridge';
 import type { NarwalDevice, VacuumState } from './models';
 import type { NarwalTransport } from './protocol/transport';
 
@@ -30,7 +30,7 @@ function getOperationalState(state: VacuumState): number {
   return 0;
 }
 
-export function createMatterVacuum(api: API, device: NarwalDevice, transport: NarwalTransport): MatterAccessory {
+export function createMatterVacuum(api: API, device: NarwalDevice, transport: NarwalTransport, log: Logging): MatterAccessory {
   const matter = api.matter;
   if (!matter) throw new Error('Homebridge Matter API is unavailable.');
 
@@ -80,7 +80,17 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
         },
       },
       rvcOperationalState: {
-        pause: async () => { await transport.pause(device); },
+        pause: async () => {
+          log.info(`Matter pause requested for ${device.name}.`);
+          try {
+            await transport.pause(device);
+            log.info(`Matter pause command completed for ${device.name}.`);
+          } catch (error) {
+            const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+            log.error(`Matter pause command failed for ${device.name}: ${detail}`);
+            throw error;
+          }
+        },
         resume: async () => { await transport.resume(device); },
         goHome: async () => { await transport.returnToDock(device); },
       },
