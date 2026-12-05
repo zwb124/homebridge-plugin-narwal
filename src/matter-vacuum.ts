@@ -34,6 +34,11 @@ function getNarwalCleanMode(mode: number): NarwalCleanMode {
 const RETURNING_INTENT_TIMEOUT_MS = 10 * 60 * 1000;
 const returningSince = new Map<string, number>();
 
+// The cloud may continue reporting Docked briefly after accepting a clean
+// task. Keep Matter in Running during that startup window so Pause is valid.
+const STARTING_INTENT_TIMEOUT_MS = 45 * 1000;
+const startingSince = new Map<string, number>();
+
 
 // Matter only permits operationalStateLabel for manufacturer-specific
 // OperationalStateIDs (128-191). Standard states must omit the label.
@@ -104,13 +109,24 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
               const cleanMode = selectedCleanModes.get(device.id) ?? DEFAULT_CLEAN_MODE;
               log.info(`Matter changeToMode dispatching START for ${device.name} with cleanMode=${cleanMode}.`);
               await transport.start(device, getNarwalCleanMode(cleanMode));
-              log.info(`Matter START command completed for ${device.name}.`);
+              startingSince.set(device.id, Date.now());
+              await Promise.all([
+                matter.updateAccessoryState(uuid, matter.clusterNames.RvcOperationalState, { operationalState: 1 }),
+                matter.updateAccessoryState(uuid, matter.clusterNames.RvcRunMode, { currentMode: RUN_MODE_CLEANING }),
+              ]);
+              log.info(`Matter START command completed for ${device.name}; showing Running while the robot leaves its dock.`);
               return;
             }
             if (newMode === RUN_MODE_IDLE) {
+              startingSince.delete(device.id);
+              returningSince.delete(device.id);
               // Stop ends the current task in place; it does not recall to dock.
               log.info(`Matter changeToMode dispatching STOP (force_end) for ${device.name}.`);
               await transport.stop(device);
+              await Promise.all([
+                matter.updateAccessoryState(uuid, matter.clusterNames.RvcOperationalState, { operationalState: 0 }),
+                matter.updateAccessoryState(uuid, matter.clusterNames.RvcRunMode, { currentMode: RUN_MODE_IDLE }),
+              ]);
               log.info(`Matter STOP command completed for ${device.name}.`);
               return;
             }
@@ -138,6 +154,10 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
           log.info(`Matter pause requested for ${device.name}.`);
           try {
             await transport.pause(device);
+            await Promise.all([
+              matter.updateAccessoryState(uuid, matter.clusterNames.RvcOperationalState, { operationalState: 2 }),
+              matter.updateAccessoryState(uuid, matter.clusterNames.RvcRunMode, { currentMode: RUN_MODE_CLEANING }),
+            ]);
             log.info(`Matter pause command completed for ${device.name}.`);
           } catch (error) {
             const detail = error instanceof Error ? error.stack ?? error.message : String(error);
@@ -149,6 +169,7 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
           log.info(`Matter resume requested for ${device.name}.`);
           try {
             await transport.resume(device);
+            await matter.updateAccessoryState(uuid, matter.clusterNames.RvcOperationalState, { operationalState: 1 });
             log.info(`Matter resume command completed for ${device.name}.`);
           } catch (error) {
             const detail = error instanceof Error ? error.stack ?? error.message : String(error);
@@ -160,6 +181,7 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
           log.info(`Matter goHome requested for ${device.name}.`);
           try {
             await transport.returnToDock(device);
+            startingSince.delete(device.id);
             returningSince.set(device.id, Date.now());
             log.info(`Matter goHome command completed for ${device.name}; showing Returning until dock status is reported.`);
             await syncMatterVacuumState(api, device, transport);
@@ -180,16 +202,32 @@ export async function syncMatterVacuumState(api: API, device: NarwalDevice, tran
 
   const uuid = matter.uuid.generate(device.id);
   const current = await transport.getState(device);
+  const now = Date.now();
+  const requestedStartAt = startingSince.get(device.id);
+  const startIntentActive = requestedStartAt !== undefined
+    && now - requestedStartAt < STARTING_INTENT_TIMEOUT_MS;
+  if (current.activity === 'cleaning' || current.activity === 'paused' || current.activity === 'returning'
+    || (requestedStartAt !== undefined && !startIntentActive)) {
+    startingSince.delete(device.id);
+  }
+
   const requestedReturnAt = returningSince.get(device.id);
   const returnIntentActive = requestedReturnAt !== undefined
-    && Date.now() - requestedReturnAt < RETURNING_INTENT_TIMEOUT_MS;
+    && now - requestedReturnAt < RETURNING_INTENT_TIMEOUT_MS;
   if (current.activity === 'docked' || current.activity === 'idle'
     || (requestedReturnAt !== undefined && !returnIntentActive)) {
     returningSince.delete(device.id);
   }
-  const displayedActivity = returnIntentActive && current.activity !== 'docked' && current.activity !== 'idle'
-    ? 'returning'
+
+  // Matter rejects Pause while the reported state is Docked/Charging. A
+  // successful start command is treated as Running until cloud state catches up.
+  let displayedActivity = startIntentActive
+    && current.activity !== 'cleaning' && current.activity !== 'paused' && current.activity !== 'returning'
+    ? 'cleaning'
     : current.activity;
+  if (returnIntentActive && current.activity !== 'docked' && current.activity !== 'idle') {
+    displayedActivity = 'returning';
+  }
   const displayedState: VacuumState = { ...current, activity: displayedActivity };
 
   await Promise.all([
