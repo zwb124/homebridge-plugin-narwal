@@ -67,16 +67,27 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
     handlers: {
       rvcRunMode: {
         changeToMode: async ({ newMode }) => {
-          if (newMode === RUN_MODE_CLEANING) {
-            await transport.start(device);
-            return;
+          log.info(`Matter changeToMode requested for ${device.name}: newMode=${newMode}.`);
+          try {
+            if (newMode === RUN_MODE_CLEANING) {
+              log.info(`Matter changeToMode dispatching START for ${device.name}.`);
+              await transport.start(device);
+              log.info(`Matter START command completed for ${device.name}.`);
+              return;
+            }
+            if (newMode === RUN_MODE_IDLE) {
+              // Stop ends the current task in place; it does not recall to dock.
+              log.info(`Matter changeToMode dispatching STOP (force_end) for ${device.name}.`);
+              await transport.stop(device);
+              log.info(`Matter STOP command completed for ${device.name}.`);
+              return;
+            }
+            throw new Error(`Unsupported run mode for this device: ${newMode}.`);
+          } catch (error) {
+            const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+            log.error(`Matter changeToMode failed for ${device.name} (newMode=${newMode}): ${detail}`);
+            throw error;
           }
-          if (newMode === RUN_MODE_IDLE) {
-            // Stop ends the current task in place; it does not recall to dock.
-            await transport.stop(device);
-            return;
-          }
-          throw new Error('Unsupported run mode for this device.');
         },
       },
       rvcOperationalState: {
@@ -91,8 +102,28 @@ export function createMatterVacuum(api: API, device: NarwalDevice, transport: Na
             throw error;
           }
         },
-        resume: async () => { await transport.resume(device); },
-        goHome: async () => { await transport.returnToDock(device); },
+        resume: async () => {
+          log.info(`Matter resume requested for ${device.name}.`);
+          try {
+            await transport.resume(device);
+            log.info(`Matter resume command completed for ${device.name}.`);
+          } catch (error) {
+            const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+            log.error(`Matter resume command failed for ${device.name}: ${detail}`);
+            throw error;
+          }
+        },
+        goHome: async () => {
+          log.info(`Matter goHome requested for ${device.name}.`);
+          try {
+            await transport.returnToDock(device);
+            log.info(`Matter goHome command completed for ${device.name}.`);
+          } catch (error) {
+            const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+            log.error(`Matter goHome command failed for ${device.name}: ${detail}`);
+            throw error;
+          }
+        },
       },
     },
   };
