@@ -157,19 +157,55 @@ export function decodeRobotBaseStatus(payload: Buffer): {
   };
 }
 
-export function decodeMapInfo(payload: Buffer): { mapId?: number; roomIds: number[]; noGoRoomIds: number[] } {
+const ROOM_TYPE_NAMES: Record<number, string> = {
+  0: 'Room',
+  1: 'Master Bedroom',
+  2: 'Bedroom',
+  3: 'Living Room',
+  4: 'Kitchen',
+  5: 'Bathroom',
+  6: 'Toilet',
+  7: 'Dining Room',
+  8: 'Dining Room',
+  9: 'Balcony',
+  10: 'Utility Room',
+  11: 'Study',
+  12: 'Nursery',
+  13: 'Recreation Room',
+  14: 'Storage Room',
+  15: 'Other',
+};
+
+export function decodeMapInfo(payload: Buffer): {
+  mapId?: number;
+  mapName?: string;
+  rooms: { id: number; name: string }[];
+  noGoRoomIds: number[];
+} {
   const response = decodeFields(stripNarwalFrame(payload));
   const mapBytes = fieldBytes(response, 2);
-  if (!mapBytes) return { roomIds: [], noGoRoomIds: [] };
+  if (!mapBytes) return { rooms: [], noGoRoomIds: [] };
   const map = decodeFields(mapBytes);
-  const roomIds = map.filter((field) => field.number === 12 && field.wire === 2 && Buffer.isBuffer(field.value))
-    .map((field) => field.value as Buffer)
-    .map((room) => fieldInt(decodeFields(room), 1))
-    .filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
+  const rooms = map.filter((field) => field.number === 12 && field.wire === 2 && Buffer.isBuffer(field.value))
+    .map((field) => decodeFields(field.value as Buffer))
+    .map((room) => {
+      const id = fieldInt(room, 1);
+      const type = fieldInt(room, 2) ?? 0;
+      const customName = room.find((field) => field.number === 3 && field.wire === 2 && Buffer.isBuffer(field.value));
+      const custom = customName && Buffer.isBuffer(customName.value) ? customName.value.toString('utf8').trim() : '';
+      const instance = fieldInt(room, 8) ?? 0;
+      const baseName = custom || ROOM_TYPE_NAMES[type] || 'Room';
+      const name = !custom && instance > 1 ? `${baseName} ${instance}` : baseName;
+      return { id, name };
+    })
+    .filter((room): room is { id: number; name: string } =>
+      typeof room.id === 'number' && Number.isInteger(room.id) && room.id > 0);
   const noGoRoomIds = map.filter((field) => field.number === 9 && field.wire === 2 && Buffer.isBuffer(field.value))
     .map((field) => decodeFields(field.value as Buffer))
     .filter((area) => fieldInt(area, 5) === 1 && [0, 3].includes(fieldInt(area, 2) ?? -1))
     .map((area) => fieldInt(area, 4))
     .filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id > 0);
-  return { mapId: fieldInt(map, 1), roomIds, noGoRoomIds };
+  const mapNameField = map.find((field) => field.number === 28 && field.wire === 2 && Buffer.isBuffer(field.value));
+  const mapName = mapNameField && Buffer.isBuffer(mapNameField.value) ? mapNameField.value.toString('utf8').trim() : undefined;
+  return { mapId: fieldInt(map, 1), mapName: mapName || undefined, rooms, noGoRoomIds };
 }
