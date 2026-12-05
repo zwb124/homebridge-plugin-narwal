@@ -56,7 +56,20 @@ export class NarwalPlatform implements DynamicPlatformPlugin {
       await this.transport.connect(this.device);
       this.log.info(`Narwal MQTT connected and state subscriptions accepted for ${this.device.name}.`);
 
-      const accessory = createMatterVacuum(this.api, this.device, this.transport, this.log);
+      let mapInfo;
+      try {
+        mapInfo = await this.transport.getMapInfo(this.device);
+        if (mapInfo.mapId && mapInfo.rooms.length > 0) {
+          const availableRooms = mapInfo.rooms.filter((room) => !mapInfo!.noGoRoomIds.includes(room.id));
+          this.log.info(`Loaded Narwal map "${mapInfo.mapName || 'Main map'}" with ${availableRooms.length} selectable room(s).`);
+        } else {
+          this.log.warn('Narwal map is not ready; Matter room selection will be unavailable until a map is available.');
+        }
+      } catch {
+        this.log.warn('Could not load the Narwal map during startup; registering the vacuum without room selection for now.');
+      }
+
+      const accessory = createMatterVacuum(this.api, this.device, this.transport, this.log, mapInfo);
       // Matter handlers are functions and are not restored from cache. Register
       // the accessory on every launch, including when its UUID was cached.
       await this.api.matter!.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
